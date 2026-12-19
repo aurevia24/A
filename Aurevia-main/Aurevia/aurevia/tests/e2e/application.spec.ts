@@ -3475,13 +3475,16 @@ test('account navigation exposes learning, news, activity, conversion, and Aurev
 	await dismissInstallPrompt(page);
 	await selectAccountMode(page,'REAL');
 	await page.setViewportSize({width:390,height:844});
+	await expect(page.getByRole('button',{name:'Open Aurevia AI'})).toHaveCount(0);
 	await page.getByRole('navigation',{name:'Primary account navigation'}).getByRole('button',{name:'More navigation'}).click();
 	const menu=page.getByRole('dialog',{name:'More'});
 	await expect(menu.getByRole('link',{name:'Investment education'})).toBeVisible();
 	await expect(menu.getByRole('link',{name:'News & updates'})).toBeVisible();
 	await expect(menu.getByRole('link',{name:'Account activity'})).toBeVisible();
 	await expect(menu.getByRole('link',{name:'Currency conversion'})).toBeVisible();
-	await menu.getByRole('link',{name:'Aurevia AI'}).click();
+	const aureviaAiLink=menu.getByRole('link',{name:'Aurevia AI'});
+	await expect(aureviaAiLink).toBeVisible();
+	await aureviaAiLink.click();
 	await expect(page).toHaveURL(/\/support#assistant$/);
 	await expect(page.locator('#assistant')).toBeInViewport();
 });

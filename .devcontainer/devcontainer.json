@@ -1,0 +1,26 @@
+{
+  "name": "Aurevia development",
+  "build": {
+    "dockerfile": "../Aurevia-main/Aurevia/aurevia/Dockerfile.devcontainer",
+    "context": "../Aurevia-main/Aurevia/aurevia"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+  "runArgs": ["--group-add=800"],
+  "workspaceFolder": "/workspaces/Aurevia/Aurevia-main/Aurevia/aurevia",
+  "remoteUser": "node",
+  "containerEnv": {
+    "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"
+  },
+  "postCreateCommand": "npm ci --include=dev && npm run db:generate && npm run tools:verify",
+  "forwardPorts": [3000, 4310],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "Prisma.prisma"
+      ]
+    }
+  }
+}

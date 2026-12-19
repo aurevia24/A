@@ -1,0 +1,151 @@
+name: Aurevia CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurevia-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify application
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aurevia_ci
+          POSTGRES_USER: aurevia_ci
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aurevia_ci -d aurevia_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: Aurevia-main/Aurevia/aurevia
+    env:
+      DATABASE_URL: postgresql://aurevia_ci:ci-only@127.0.0.1:5432/aurevia_ci?schema=public
+      DIRECT_URL: postgresql://aurevia_ci:ci-only@127.0.0.1:5432/aurevia_ci?schema=public
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: Aurevia-main/Aurevia/aurevia/.node-version
+          cache: npm
+          cache-dependency-path: Aurevia-main/Aurevia/aurevia/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=low
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Validate Prisma schema
+        run: ./node_modules/.bin/prisma validate
+
+      - name: Prepare disposable Storage migration prerequisites
+        run: |
+          ./node_modules/.bin/prisma db execute --schema prisma/schema.prisma --stdin <<'SQL'
+          CREATE ROLE postgres SUPERUSER LOGIN;
+          DO $$ BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          DO $$ BEGIN CREATE ROLE authenticated; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          CREATE SCHEMA storage;
+          CREATE TABLE storage.buckets (
+            id text PRIMARY KEY,
+            name text NOT NULL,
+            public boolean NOT NULL DEFAULT false,
+            file_size_limit bigint,
+            owner uuid,
+            owner_id text,
+            created_at timestamptz DEFAULT now(),
+            updated_at timestamptz DEFAULT now(),
+            avif_autodetection boolean NOT NULL DEFAULT false
+          );
+          CREATE TABLE storage.objects (
+            id bigserial PRIMARY KEY,
+            bucket_id text NOT NULL REFERENCES storage.buckets(id),
+            name text NOT NULL,
+            UNIQUE(bucket_id, name)
+          );
+          INSERT INTO storage.buckets (id, name, public, file_size_limit)
+          VALUES
+            ('kyc-documents', 'kyc-documents', false, 10485760),
+            ('profile-avatars', 'profile-avatars', false, 5242880),
+            ('wallet-receipts', 'wallet-receipts', false, 10485760),
+            ('support-attachments', 'support-attachments', false, 10485760);
+          SQL
+
+      - name: Validate all migrations against disposable PostgreSQL
+        run: npm run db:migrate
+
+      - name: Check TypeScript
+        run: npm run typecheck
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Build production application
+        run: npm run build
+
+      - name: Scan production browser bundles for credentials
+        run: npm run security:browser-bundle
+
+      - name: Run unit and integration tests
+        run: npm test
+
+      - name: Install Chromium and Linux dependencies
+        run: npm run browsers:install -- --with-deps
+
+      - name: Run critical isolated browser tests
+        run: >-
+          npm run test:e2e:isolated --
+          tests/e2e/application.spec.ts
+          tests/e2e/public.spec.ts
+          tests/e2e/api-route-coverage.spec.ts
+          tests/e2e/login-experience.spec.ts
+          --grep
+          "(successful sign-in submits once and navigates to the dashboard once|sign-in experience remains responsive and exposes the existing account controls|signup recovers from a lost response|existing account can sign in without signup verification|account closure anonymizes login identity and retains financial and regulatory records|Deleted Items enforces admin access and supports audited soft delete, bulk restore, and permanent removal|market data routes fail closed when no live provider is configured|opening the dashboard from the wallet avoids loading its chart before overview data|DEMO trading supports cash-backed buy and owned-unit sell execution|account-mode changes initialize and isolate wallet, trade, history, and support state|REAL funding remains internal and orders fail closed without market data|DEMO deposits and withdrawals are unavailable in the wallet and rejected by the API|REAL withdrawal requests reserve balance until an attested payout debits once|REAL internal deposit request remains uncredited until administrator approval|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies|PWA update button activates the waiting service worker|API smoke inventory covers every route handler method|safely handles an unauthenticated empty request)"
+          --grep-invert
+          "(DEMO trading supports cash-backed buy and owned-unit sell execution|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
+          --retries=0
+
+      - name: Verify DEMO execution with isolated fresh-provider quotes
+        run: >-
+          npm run test:e2e:isolated --
+          --twelve-data-mock
+          tests/e2e/application.spec.ts
+          --grep
+          "(DEMO trading supports cash-backed buy and owned-unit sell execution|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
+          --retries=0
+
+      - name: Upload safe diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aurevia-ci-diagnostics-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            Aurevia-main/Aurevia/aurevia/.next/diagnostics/**
+            Aurevia-main/Aurevia/aurevia/test-results/**/test-failed-*.png

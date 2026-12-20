@@ -33,6 +33,12 @@ vi.mock('@/lib/private-storage',async importOriginal=>{
 vi.mock('@/lib/notifications',()=>({createNotification:mocks.createNotification,notifyActiveAdmins:mocks.notifyAdmins}));
 vi.mock('@/lib/request-security',()=>({isAllowedMutationOrigin:()=>true}));
 vi.mock('@/lib/distributed-rate-limit',()=>({distributedRateLimit:vi.fn()}));
+vi.mock('@/lib/withdrawal-beneficiary',()=>({
+	decryptWithdrawalBeneficiary:()=>({
+		fullName:'Avery Example',bankName:'Source Bank',accountNumber:'1234567890',
+		countryCode:'US',currency:'USD',accountType:'PERSONAL',
+	}),
+}));
 
 import {POST} from '@/app/api/wallet/deposits/route';
 
@@ -43,6 +49,7 @@ const png=Buffer.from([137,80,78,71,13,10,26,10,0]);
 function request(options:{evidence?:boolean;destinationId?:string}={}){
 	const form=new FormData();
 	form.set('instructionsId',options.destinationId||instructions.id);
+	form.set('beneficiaryId','bank-beneficiary-1');
 	form.set('depositorName','Avery Example');
 	form.set('amount','125.50');
 	if(options.evidence!==false)form.set('evidence',new File([png],'proof.png',{type:'image/png'}));
@@ -56,7 +63,7 @@ function request(options:{evidence?:boolean;destinationId?:string}={}){
 describe('bank deposit submission',()=>{
 	let funding:Record<string,unknown>;
 	type ModelMock=Record<string,ReturnType<typeof vi.fn>>;
-	let tx:{user:ModelMock;systemSetting:ModelMock;fundingRequest:ModelMock;auditLog:ModelMock;$queryRaw:ReturnType<typeof vi.fn>};
+	let tx:{user:ModelMock;systemSetting:ModelMock;fundingRequest:ModelMock;withdrawalDestination:ModelMock;auditLog:ModelMock;$queryRaw:ReturnType<typeof vi.fn>};
 	beforeEach(()=>{
 		vi.clearAllMocks();
 		mocks.requireUser.mockResolvedValue({id:'user-1'});
@@ -74,6 +81,7 @@ describe('bank deposit submission',()=>{
 			user:{findUnique:mocks.userFindUnique},
 			systemSetting:{findUnique:vi.fn()},
 			fundingRequest:{findUnique:mocks.fundingFindUnique,findFirst:mocks.fundingFindFirst,create:mocks.fundingCreate},
+			withdrawalDestination:{findFirst:vi.fn().mockResolvedValue({id:'bank-beneficiary-1',nickname:'Source account',ciphertext:'cipher',iv:'iv',authTag:'tag'})},
 			auditLog:{create:mocks.auditCreate},
 			$queryRaw:vi.fn(),
 		};

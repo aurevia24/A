@@ -10,9 +10,12 @@ import {isCryptoAutoCreditEnabled} from '@/lib/crypto-deposit';
 import {createPrivateObjectKey,deletePrivateObject,PrivateStorageError,uploadPrivateObject} from '@/lib/private-storage';
 import {FundingEvidenceError,maxFundingEvidenceBytes,readBoundedRequestBody,validateFundingEvidence} from '@/lib/funding-evidence';
 import {createNotification,notifyActiveAdmins} from '@/lib/notifications';
+import {WithdrawalDestinationType} from '@prisma/client';
+import {decryptCryptoDepositBeneficiary} from '@/lib/withdrawal-beneficiary';
 
 const schema=z.object({
 	addressId:z.string().min(1).max(64),
+	beneficiaryId:z.string().min(1).max(64),
 	amount:z.number().finite().positive().max(100000000),
 	intendedUsdAmount:z.number().finite().positive().max(100000000).optional(),
 	transactionHash:z.string().trim().regex(/^[A-Za-z0-9]{8,256}$/).optional(),
@@ -58,6 +61,7 @@ export async function POST(request:Request){
 		const stringValue=(key:string)=>{const value=form.get(key);return typeof value==='string'?value.trim():''};
 		const input=schema.parse({
 			addressId:stringValue('addressId'),
+			beneficiaryId:stringValue('beneficiaryId'),
 			amount:Number(stringValue('amount')),
 			...(stringValue('intendedUsdAmount')?{intendedUsdAmount:Number(stringValue('intendedUsdAmount'))}:{}),
 			...(stringValue('transactionHash')?{transactionHash:stringValue('transactionHash')}:{}),
@@ -84,6 +88,10 @@ export async function POST(request:Request){
 			if(!currentUser||currentUser.status!=='ACTIVE'||currentUser.accountMode!==AccountMode.REAL||!currentUser.depositEnabled)throw new Error('CRYPTO_DEPOSITS_DISABLED');
 			const address=await tx.cryptoDepositAddress.findUnique({where:{id:input.addressId}});
 			if(!address||address.status!=='ACTIVE'||address.asset!==selectedAsset||address.network!==selectedNetwork)throw new Error('CRYPTO_ADDRESS_UNAVAILABLE');
+			const beneficiary=await tx.withdrawalDestination.findFirst({where:{id:input.beneficiaryId,userId:user.id,accountMode:AccountMode.REAL,type:WithdrawalDestinationType.CRYPTOCURRENCY},select:{ciphertext:true,iv:true,authTag:true}});
+			if(!beneficiary)throw new Error('CRYPTO_BENEFICIARY_UNAVAILABLE');
+			const beneficiaryDetails=decryptCryptoDepositBeneficiary(beneficiary);
+			if(beneficiaryDetails.cryptocurrency!==selectedAsset||beneficiaryDetails.network!==selectedNetwork)throw new Error('CRYPTO_BENEFICIARY_MISMATCH');
 			if(new Prisma.Decimal(input.amount).lt(address.minimumAmount))throw new Error('CRYPTO_DEPOSIT_BELOW_MINIMUM');
 			if(address.uniqueMemoRequired&&!input.submittedMemo?.trim())throw new Error('CRYPTO_UNIQUE_MEMO_REQUIRED');
 			if(transactionHash){
@@ -101,6 +109,8 @@ export async function POST(request:Request){
 				transactionHash:transactionHash||null,confirmations:0,requiredConfirmations:address.requiredConfirmations,
 				status,idempotencyKey,userNote:[
 					`Depositor full name: ${input.depositorName}`,
+					`Source crypto beneficiary: ${beneficiaryDetails.label} (${beneficiaryDetails.cryptocurrency} · ${beneficiaryDetails.network})`,
+					`Source wallet address: ${beneficiaryDetails.walletAddress}${beneficiaryDetails.memo?` · Memo: ${beneficiaryDetails.memo}`:''}`,
 					input.note||null,
 				].filter(Boolean).join('\n'),evidenceKey,
 			}});
@@ -124,6 +134,8 @@ export async function POST(request:Request){
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSITS_DISABLED')return NextResponse.json({error:'Crypto deposits are available only for an enabled REAL account.'},{status:403});
 		if(error instanceof Error&&error.message==='CRYPTO_ADDRESS_UNAVAILABLE')return NextResponse.json({error:'That receiving address is unavailable.'},{status:404});
+		if(error instanceof Error&&error.message==='CRYPTO_BENEFICIARY_UNAVAILABLE')return NextResponse.json({error:'The selected crypto beneficiary is unavailable.'},{status:404});
+		if(error instanceof Error&&error.message==='CRYPTO_BENEFICIARY_MISMATCH')return NextResponse.json({error:'The selected crypto beneficiary must match the cryptocurrency and network.'},{status:400});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_BELOW_MINIMUM')return NextResponse.json({error:'The submitted amount is below this address minimum.'},{status:400});
 		if(error instanceof Error&&error.message==='CRYPTO_UNIQUE_MEMO_REQUIRED')return NextResponse.json({error:'A unique memo or destination tag is required for this address.'},{status:400});
 		if(error instanceof Error&&error.message==='CRYPTO_TRANSACTION_ALREADY_SUBMITTED')return NextResponse.json({error:'That transaction hash has already been submitted.'},{status:409});

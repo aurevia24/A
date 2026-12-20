@@ -39,16 +39,27 @@ export async function GET(request:Request){
 		if(!currentUser||currentUser.status!=='ACTIVE')return NextResponse.json({error:'Wallet account is unavailable.'},{status:403});
 		const requestedMode=new URL(request.url).searchParams.get('accountMode');
 		if(requestedMode&&requestedMode!==currentUser.accountMode)return NextResponse.json({error:'Wallet account mode does not match your active account.'},{status:409,headers:{'Cache-Control':'private, no-store'}});
-		await ensureUserLedger(db,user.id,currentUser.accountMode,'USD');
+		const account=await ensureUserLedger(db,user.id,currentUser.accountMode,'USD');
+		if(new URL(request.url).searchParams.get('balanceOnly')==='1'){
+			const walletBalance=await balance(db,account.id,account.currency);
+			const withdrawableBalance=currentUser.accountMode===AccountMode.REAL
+				?await getRealWithdrawableBalance(db,user.id,walletBalance)
+				:null;
+			return NextResponse.json(jsonSafe({
+				accountMode:currentUser.accountMode,
+				balance:walletBalance,
+				withdrawableBalance,
+				balances:[{currency:account.currency,balance:walletBalance}],
+			}),{headers:{'Cache-Control':'private, no-store'}});
+		}
 		if(currentUser.accountMode===AccountMode.DEMO){
-			const account=await db.ledgerAccount.findUnique({where:{code:`USER:${user.id}:${AccountMode.DEMO}:USD`},select:{id:true,currency:true}});
-			const virtualBalance=account?await balance(db,account.id,account.currency):new Prisma.Decimal(0);
-			const directDeposits=account?await db.ledgerTransaction.findMany({
+			const virtualBalance=await balance(db,account.id,account.currency);
+			const directDeposits=await db.ledgerTransaction.findMany({
 				where:{reference:{startsWith:'ADMIN_DIRECT_DEPOSIT:'},entries:{some:{accountId:account.id}}},
 				orderBy:{createdAt:'desc'},
 				take:100,
 				include:{entries:{where:{accountId:account.id},select:{type:true,amount:true,account:{select:{currency:true}}}}},
-			}):[];
+			});
 			const adminLedgerReceipts=directDeposits.flatMap(transaction=>{
 				const entry=transaction.entries[0];
 				return entry?[{id:transaction.id,reference:transaction.reference,description:transaction.description,type:entry.type,amount:entry.amount,currency:entry.account.currency,createdAt:transaction.createdAt}]:[];

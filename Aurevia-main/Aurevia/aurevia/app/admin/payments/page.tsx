@@ -74,6 +74,7 @@ export default function AdminPayments(){
 		const note=notes[request.id]?.trim();
 		if(decision==='REQUEST_INFO'&&(!note||note.length<3)){setError('Add an administrator review note of at least 3 characters.');return}
 		if(decision==='REJECTED'&&(!note||note.length<3)){setError('Enter a rejection reason of at least 3 characters.');return}
+		if(decision==='APPROVED'&&!window.confirm(`Approve and credit ${amount(request.amount,request.currency)} to ${request.user.email}? This posts the internal ledger credit exactly once.`))return;
 		setBusy(request.id);setError('');setMessage('');
 		try{
 			const response=await fetch('/api/admin/funding',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id:request.id,decision,note:note||undefined})});

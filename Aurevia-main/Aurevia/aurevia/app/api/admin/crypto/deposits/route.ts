@@ -78,6 +78,8 @@ export async function PATCH(request:Request){
 			}
 			if(input.action==='INITIATE_APPROVAL'||input.action==='APPROVE_CREDIT'){
 				if(!current.evidenceKey)throw new Error('CRYPTO_DEPOSIT_EVIDENCE_REQUIRED');
+				const approvalLock=await tx.cryptoDeposit.updateMany({where:{id:current.id,status:{in:[CryptoDepositStatus.MANUAL_REVIEW,CryptoDepositStatus.CONFIRMING,CryptoDepositStatus.VERIFIED]},ledgerTransactionId:null},data:{approvalInitiatedById:admin.id,reviewedById:admin.id}});
+				if(approvalLock.count!==1)throw new Error('CRYPTO_DEPOSIT_ALREADY_REVIEWED');
 				const gross=roundUsdAmount(input.creditedUsdAmount??(current.creditedUsdAmount??new Prisma.Decimal(0)).plus(current.feeUsdAmount??new Prisma.Decimal(0)));
 				const fee=roundUsdAmount(gross.times(COMMUNITY_FINANCE_POLICY.depositFeePercent).div(100));
 				const net=roundUsdAmount(gross.minus(fee));
@@ -107,6 +109,7 @@ export async function PATCH(request:Request){
 		if(error instanceof Error&&error.message==='FORBIDDEN')return NextResponse.json({error:'Forbidden'},{status:403});
 		if(error instanceof Error&&error.message==='ADMIN_ACCOUNT_REQUIRED')return NextResponse.json({error:'An active administrator account is required.'},{status:403});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_FINAL')return NextResponse.json({error:'This crypto deposit is already in a final state.'},{status:409});
+		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_ALREADY_REVIEWED')return NextResponse.json({error:'This crypto deposit approval is already being processed or completed.'},{status:409});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_NOT_VERIFIED')return NextResponse.json({error:'Place the submission in manual review or record its confirmations before crediting.'},{status:409});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_EVIDENCE_REQUIRED')return NextResponse.json({error:'Payment evidence is required for administrator review; it does not replace independent transaction verification.'},{status:409});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_CREDIT_INVALID')return NextResponse.json({error:'The administrator-entered crypto credit allocation is invalid.'},{status:409});

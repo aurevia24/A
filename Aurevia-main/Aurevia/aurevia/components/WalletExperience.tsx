@@ -27,6 +27,7 @@ type FundingRecord={id:string;type:'DEPOSIT'|'WITHDRAWAL';method:string;amount:n
 type LedgerReceipt={id:string;reference:string;description:string;type:'CREDIT'|'DEBIT';amount:number|string;currency:string;createdAt:string};
 type TradingTransaction={id:string;description:string;type:'CREDIT'|'DEBIT';amount:number|string;currency:string;createdAt:string};
 type WalletData={accountMode:'DEMO'|'REAL';aureviaExchangeId:string|null;balance:number|string|null;withdrawableBalance?:number|string|null;balances:Array<{currency:string;balance:number|string}>;transactions:FundingRecord[];adminLedgerReceipts:LedgerReceipt[];tradingTransactions:TradingTransaction[]};
+type WalletBalanceSummary={accountMode:'DEMO'|'REAL';balance:number|string;withdrawableBalance:number|string|null;balances:Array<{currency:string;balance:number|string}>};
 type FundingOptionsResponse={accountMode:'DEMO'|'REAL';fundingStatus:'DEMO'|'AVAILABLE';simulationAvailable?:boolean;supportedCurrencies?:readonly string[];realFundingAvailable:boolean;realWithdrawalAvailable:boolean;manualDepositReviewAvailable:boolean;internalLedgerOnly:boolean};
 type KycData={kycStatus:string;documents:number;verificationProfileSubmitted:boolean;depositEnabled:boolean;withdrawalEnabled:boolean;accountRestricted:boolean;restrictionReason:string|null;canWithdraw?:boolean};
 type WalletActivity={id:string;source:string;action:string;timestamp:string;asset:string;amount:string;status:string;link:string};
@@ -70,6 +71,13 @@ function isWalletData(value:unknown):value is WalletData{
 	const data=value as Partial<WalletData>;
 	const validAmount=(amount:unknown)=>amount===null||(typeof amount==='number'&&Number.isFinite(amount))||(typeof amount==='string'&&amount.trim()!==''&&Number.isFinite(Number(amount)));
 	return (data.accountMode==='DEMO'||data.accountMode==='REAL')&&validAmount(data.balance)&&(data.withdrawableBalance===undefined||validAmount(data.withdrawableBalance))&&Array.isArray(data.balances)&&data.balances.every(item=>!!item&&typeof item.currency==='string'&&validAmount(item.balance))&&Array.isArray(data.transactions)&&data.transactions.every(item=>!!item&&typeof item.id==='string'&&(item.type==='DEPOSIT'||item.type==='WITHDRAWAL')&&typeof item.status==='string'&&validAmount(item.amount))&&(data.adminLedgerReceipts===undefined||Array.isArray(data.adminLedgerReceipts))&&(data.tradingTransactions===undefined||Array.isArray(data.tradingTransactions));
+}
+
+function isWalletBalanceSummary(value:unknown):value is WalletBalanceSummary{
+	if(!value||typeof value!=='object')return false;
+	const data=value as Partial<WalletBalanceSummary>;
+	const validAmount=(amount:unknown)=>typeof amount==='number'?Number.isFinite(amount):typeof amount==='string'&&amount.trim()!==''&&Number.isFinite(Number(amount));
+	return (data.accountMode==='DEMO'||data.accountMode==='REAL')&&validAmount(data.balance)&&(data.withdrawableBalance===null||validAmount(data.withdrawableBalance))&&Array.isArray(data.balances)&&data.balances.length>0&&data.balances.every(item=>!!item&&typeof item.currency==='string'&&validAmount(item.balance));
 }
 
 function isFundingOptionsResponse(value:unknown):value is FundingOptionsResponse{
@@ -123,6 +131,7 @@ export default function WalletExperience(){
 	const [loading,setLoading]=useState(true);
 	const [walletLoading,setWalletLoading]=useState(true);
 	const [hasWalletData,setHasWalletData]=useState(false);
+	const [balanceLoaded,setBalanceLoaded]=useState(false);
 	const [balanceVisible,setBalanceVisible]=useState(true);
 	const [submitting,setSubmitting]=useState(false);
 	const [reauthPassword,setReauthPassword]=useState('');
@@ -174,6 +183,14 @@ export default function WalletExperience(){
 			setWalletLoading(true);
 		}
 		setError('');
+		void fetchWithTimeout('/api/wallet?balanceOnly=1',{cache:'no-store',signal:controller.signal},10_000).then(async response=>{
+			const result=await response.json();
+			if(requestId!==latestRequest.current||!response.ok||!isWalletBalanceSummary(result))return;
+			if(!hasWalletDataRef.current){
+				setData(current=>({...current,accountMode:result.accountMode,balance:result.balance,withdrawableBalance:result.withdrawableBalance,balances:[...current.balances.filter(item=>item.currency!==result.balances[0]?.currency),...result.balances]}));
+			}
+			setBalanceLoaded(true);
+		}).catch(()=>undefined);
 		const walletTask=Promise.allSettled([
 			fetchWithTimeout('/api/wallet',{cache:'no-store',signal:controller.signal},10_000).then(async response=>({response,result:await response.json()})),
 		]);
@@ -187,6 +204,7 @@ export default function WalletExperience(){
 		if(requestId!==latestRequest.current)return;
 		if(walletRequest.status==='fulfilled'&&walletRequest.value.response.ok&&isWalletData(walletRequest.value.result)){
 			setData({...walletRequest.value.result,adminLedgerReceipts:walletRequest.value.result.adminLedgerReceipts||[],tradingTransactions:walletRequest.value.result.tradingTransactions||[]});hasWalletDataRef.current=true;setHasWalletData(true);
+			setBalanceLoaded(true);
 		}else{
 			const result=walletRequest.status==='fulfilled'?walletRequest.value.result as {error?:string}:null;
 			hasWalletDataRef.current=false;
@@ -239,7 +257,7 @@ export default function WalletExperience(){
 	useEffect(()=>{
 		if(sessionStatus!=='authenticated')return;
 		setData({accountMode:activeMode||'DEMO',aureviaExchangeId:null,balance:0,balances:[],transactions:[],adminLedgerReceipts:[],tradingTransactions:[]});
-		setFundingStatus('DEMO');setRealFundingAvailable(false);setRealWithdrawalAvailable(false);setManualDepositReviewAvailable(false);setProfile(null);setMethodLoadError('');setProfileLoadError('');hasWalletDataRef.current=false;setHasWalletData(false);setWalletLoading(true);setSubmittedReceipt(null);setAmount('');setReference('');setNote('');setIdempotencyKey('');setKeyFingerprint('');setConfirming(false);setMessage('');
+		setFundingStatus('DEMO');setRealFundingAvailable(false);setRealWithdrawalAvailable(false);setManualDepositReviewAvailable(false);setProfile(null);setMethodLoadError('');setProfileLoadError('');hasWalletDataRef.current=false;setHasWalletData(false);setBalanceLoaded(false);setWalletLoading(true);setSubmittedReceipt(null);setAmount('');setReference('');setNote('');setIdempotencyKey('');setKeyFingerprint('');setConfirming(false);setMessage('');
 		void load(true);
 		return()=>{
 			loadController.current?.abort();
@@ -436,14 +454,15 @@ export default function WalletExperience(){
 				</div>
 				<div className="wallet-balance-heading"><span className="wallet-eyebrow">{data.accountMode} BALANCE · {displayCurrency} DISPLAY</span><div className="flex items-center gap-2"><label className="wallet-display-currency">Currency<select aria-label="Wallet display currency" className="input" value={displayCurrency} onChange={event=>void updateDisplayCurrency(event.target.value)}>{DISPLAY_CURRENCIES.map(code=><option key={code}>{code}</option>)}</select></label><button type="button" className="wallet-balance-toggle" aria-label={balanceVisible?'Hide balance':'Show balance'} aria-pressed={!balanceVisible} onClick={()=>setBalanceVisible(value=>!value)}>{balanceVisible?<EyeOff size={16}/>:<Eye size={16}/>}<span>{balanceVisible?'Hide':'Show'}</span></button></div></div>
 				<div className="wallet-balance-caption">Available balance</div>
-				<div className={`wallet-balance-value${walletLoading&&!hasWalletData?' is-loading':''}`} aria-live="polite">{walletLoading&&!hasWalletData?<span className="wallet-balance-skeleton" aria-label="Loading wallet balance"/>:!hasWalletData||availableBalance===null?<span>Unavailable</span>:balanceVisible?<span>{displayMoney(availableBalance)}</span>:<span>{`•••••• ${displayCurrency}`}</span>}</div>
+				<div className={`wallet-balance-value${walletLoading&&!balanceLoaded?' is-loading':''}`} aria-live="polite">{walletLoading&&!balanceLoaded?<span className="wallet-balance-skeleton" aria-label="Loading wallet balance"/>:!balanceLoaded||availableBalance===null?<span>Unavailable</span>:balanceVisible?<span>{displayMoney(availableBalance)}</span>:<span>{`•••••• ${displayCurrency}`}</span>}</div>
 				<div className="wallet-balance-foot"><span>{data.accountMode==='DEMO'?'Practice account · no real funds':displayCurrency==='USD'?'Available after reservations':'Approximate · USD ledger'}</span><span className="wallet-currency-mark">{displayCurrency}</span></div>
 				{data.accountMode==='REAL'&&<div className="wallet-reservation-row"><span>Pending / reserved</span><strong>{walletLoading&&!hasWalletData?'—':balanceVisible?displayMoney(pendingWithdrawal):`•••••• ${displayCurrency}`}</strong><span>{hasWalletData?data.transactions.filter(item=>reserves.includes(item.status)).length:0} pending</span></div>}
 			</section>
 			<AureviaExchangeId id={data.aureviaExchangeId} className="mt-4"/>
-			{!hasWalletData&&!loading&&<p className="wallet-feedback is-error" role="status">Balance could not be retrieved. No balance is assumed.</p>}
+			{!balanceLoaded&&!loading&&<p className="wallet-feedback is-error" role="status">Balance could not be retrieved. No balance is assumed.</p>}
 			{data.accountMode==='REAL'?<nav className="wallet-quick-actions" aria-label="Wallet actions">
-				<Link href="/wallet?action=DEPOSIT" className="wallet-quick-action"><span className="wallet-action-icon"><ArrowDownLeft size={19}/></span><span>Deposit</span></Link>
+				<Link href="/wallet?action=DEPOSIT&depositType=BANK" className="wallet-quick-action"><span className="wallet-action-icon"><ArrowDownLeft size={19}/></span><span>Bank deposit</span></Link>
+				<Link href="/wallet?action=DEPOSIT&depositType=CRYPTO" className="wallet-quick-action"><span className="wallet-action-icon"><ArrowDownLeft size={19}/></span><span>Crypto deposit</span></Link>
 				<Link href="/wallet?action=WITHDRAWAL" className="wallet-quick-action"><span className="wallet-action-icon"><ArrowUpRight size={19}/></span><span>Withdraw</span></Link>
 				<Link href="/wallet/transactions" className="wallet-quick-action"><span className="wallet-action-icon"><WalletCards size={19}/></span><span>Transactions</span></Link>
 			</nav>:<nav className="wallet-quick-actions wallet-quick-actions-demo" aria-label="Wallet actions"><Link href="/trade" className="wallet-quick-action"><span className="wallet-action-icon"><ArrowUpRight size={19}/></span><span>Practice trade</span></Link><Link href="/activity" className="wallet-quick-action"><span className="wallet-action-icon"><ArrowRight size={19}/></span><span>Activity</span></Link></nav>}

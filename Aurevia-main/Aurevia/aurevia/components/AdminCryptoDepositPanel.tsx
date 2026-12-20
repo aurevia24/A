@@ -76,6 +76,10 @@ export default function AdminCryptoDepositPanel(){
 		if(action==='REJECT'||action==='FAIL'){
 			if(reviewNote.trim().length<3){setError('Enter a review reason before rejecting or failing a deposit.');return}
 		}else if(reviewNote.trim().length<3){setError('Enter an administrator review note before changing this deposit.');return}
+		if(action==='APPROVE_CREDIT'||action==='INITIATE_APPROVAL'){
+			const credit=Number(creditUsd||deposit.intendedUsdAmount||0);
+			if(!window.confirm(`Approve and credit ${credit.toFixed(2)} USD from this crypto deposit to ${deposit.user.email}? This posts the internal ledger credit exactly once.`))return;
+		}
 		setBusy(true);setError('');
 		try{
 			const body:Record<string,string|number> = action==='REJECT'||action==='FAIL'?{action,id:deposit.id,reason:reviewNote.trim()}:{

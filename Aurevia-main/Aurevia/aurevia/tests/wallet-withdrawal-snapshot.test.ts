@@ -240,6 +240,28 @@ describe('internal wallet funding requests',()=>{
 });
 
 describe('wallet GET degraded history handling',()=>{
+	it('returns balance-only data without waiting for wallet history queries',async()=>{
+		mocks.userFindUnique.mockResolvedValue({
+			accountMode:AccountMode.REAL,
+			status:'ACTIVE',
+			aureviaExchangeId:'AUREVIA-TEST',
+		});
+		mocks.ensureUserLedger.mockResolvedValue({id:'usd-account',currency:'USD'});
+		mocks.balance.mockResolvedValue(new Prisma.Decimal('1250.25'));
+		mocks.getRealWithdrawableBalance.mockResolvedValue(new Prisma.Decimal('875.25'));
+
+		const response=await GET(new Request('https://aurevia.test/api/wallet?balanceOnly=1'));
+		const payload=await response.json();
+
+		expect(response.status).toBe(200);
+		expect(payload.accountMode).toBe(AccountMode.REAL);
+		expect(payload.balance.toString()).toBe('1250.25');
+		expect(payload.withdrawableBalance.toString()).toBe('875.25');
+		expect(mocks.fundingRequestFindMany).not.toHaveBeenCalled();
+		expect(mocks.ledgerTransactionFindMany).not.toHaveBeenCalled();
+		expect(mocks.auditLogFindMany).not.toHaveBeenCalled();
+	});
+
 	it('returns the authoritative ledger balance when auxiliary reservation queries fail',async()=>{
 		mocks.requireUser.mockResolvedValue({id:'user-1',sessionHash:'a'.repeat(64)});
 		mocks.userFindUnique.mockResolvedValue({

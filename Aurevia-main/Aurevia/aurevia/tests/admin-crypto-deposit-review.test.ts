@@ -26,6 +26,7 @@ let current:Record<string,unknown>;
 const tx={
 	cryptoDeposit:{
 		findUnique:vi.fn(async()=>({...current})),
+		updateMany:vi.fn(async()=>({count:1})),
 		update:vi.fn(async({data}:{data:Record<string,unknown>})=>{current={...current,...data};return current}),
 	},
 	ledgerTransaction:{findUnique:vi.fn().mockResolvedValue({id:'ledger-transaction-1'})},
@@ -83,6 +84,13 @@ describe('single-administrator crypto deposit credit',()=>{
 	it('requires privately stored evidence before crediting a crypto deposit',async()=>{
 		delete current.evidenceKey;
 		const response=await PATCH(request({id:depositId,action:'APPROVE_CREDIT',note:'Review completed'}));
+		expect(response.status).toBe(409);
+		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
+	});
+
+	it('rejects concurrent duplicate approval while another transaction holds the review lock',async()=>{
+		tx.cryptoDeposit.updateMany.mockResolvedValueOnce({count:0});
+		const response=await PATCH(request({id:depositId,action:'APPROVE_CREDIT',note:'Concurrent approval'}));
 		expect(response.status).toBe(409);
 		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
 	});

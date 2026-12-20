@@ -3,17 +3,24 @@
 import Image from 'next/image';
 import {useEffect,useRef,useState} from 'react';
 import {useSession} from 'next-auth/react';
+import {useSearchParams} from 'next/navigation';
 import {Check,ChevronLeft,ChevronRight,Copy,ShieldCheck} from 'lucide-react';
 
 type BankInstructions={id:string;bankName:string;accountName:string;accountNumber:string;paymentEmail:string|null;currency:string;instructions:string};
 type CryptoAddress={id:string;asset:string;network:string;address:string;memo:string|null;displayName:string;instructions:string;minimumAmount:string|number;requiredConfirmations:number;uniqueMemoRequired:boolean};
 type Options={currency:'USD';bank:BankInstructions|null;crypto:CryptoAddress[]};
 type PaymentMethod='BANK'|'CRYPTO';
+type BankBeneficiary={id:string;nickname:string;countryCode:string;currency:string;maskedLabel:string;accountType:string;preferred:boolean};
+type CryptoBeneficiary={id:string;nickname:string;currency:string;network:string;maskedLabel:string;preferred:boolean};
+type CryptoBeneficiaryForm={label:string;cryptocurrency:'BTC'|'ETH'|'USDT'|'USDC';network:string;walletAddress:string;memo:string;preferred:boolean};
+type CryptoDepositHistory={id:string;asset:string;network:string;amount:string|number;status:string;submittedAt:string;creditedUsdAmount:string|number|null;adminNote:string|null;rejectedAt:string|null};
+type BankDepositHistory={id:string;amount:string|number;currency:string;status:string;createdAt:string;reviewedAt:string|null;adminNote:string|null;transactionReference:string|null};
 
 const stages=['Deposit information','Payment evidence','Review','Submit'];
 
 export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>void}){
 	const {data:session}=useSession();
+	const searchParams=useSearchParams();
 	const [options,setOptions]=useState<Options|null>(null);
 	const [loading,setLoading]=useState(true);
 	const [step,setStep]=useState(1);
@@ -34,6 +41,14 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 	const [message,setMessage]=useState('');
 	const [submittedReference,setSubmittedReference]=useState('');
 	const previewRef=useRef('');
+	const [bankBeneficiaries,setBankBeneficiaries]=useState<BankBeneficiary[]>([]);
+	const [bankBeneficiaryId,setBankBeneficiaryId]=useState('');
+	const [bankBeneficiaryForm,setBankBeneficiaryForm]=useState({fullName:'',bankName:'',accountNumber:'',countryCode:'US',currency:'USD',accountType:'PERSONAL',nickname:'',preferred:false,iban:'',swiftBic:'',bankCode:'',routingCode:'',branchName:'',beneficiaryAddress:''});
+	const [cryptoBeneficiaries,setCryptoBeneficiaries]=useState<CryptoBeneficiary[]>([]);
+	const [cryptoBeneficiaryId,setCryptoBeneficiaryId]=useState('');
+	const [cryptoBeneficiaryForm,setCryptoBeneficiaryForm]=useState<CryptoBeneficiaryForm>({label:'',cryptocurrency:'BTC',network:'Bitcoin',walletAddress:'',memo:'',preferred:false});
+	const [cryptoHistory,setCryptoHistory]=useState<CryptoDepositHistory[]>([]);
+	const [bankHistory,setBankHistory]=useState<BankDepositHistory[]>([]);
 
 	const bank=options?.bank||null;
 	const crypto=options?.crypto||[];
@@ -41,13 +56,29 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 
 	useEffect(()=>{
 		let active=true;
-		void fetch('/api/funding/deposit-options',{cache:'no-store'}).then(async response=>{
-			const result=await response.json();
-			if(!response.ok)throw new Error(result.error||'Deposit destinations are unavailable.');
+		void Promise.all([
+			fetch('/api/funding/deposit-options',{cache:'no-store'}),
+			fetch('/api/wallet/withdrawal-beneficiaries',{cache:'no-store'}),
+			fetch('/api/wallet/crypto-beneficiaries',{cache:'no-store'}),
+			fetch('/api/wallet/crypto/deposits',{cache:'no-store'}),
+			fetch('/api/wallet/transactions?type=DEPOSIT&page=1',{cache:'no-store'}),
+		]).then(async([optionsResponse,bankResponse,cryptoResponse,cryptoHistoryResponse,bankHistoryResponse])=>{
+			const [result,bankResult,cryptoResult,cryptoHistoryResult,bankHistoryResult]=await Promise.all([optionsResponse.json(),bankResponse.json(),cryptoResponse.json(),cryptoHistoryResponse.json(),bankHistoryResponse.json()]);
+			if(!optionsResponse.ok)throw new Error(result.error||'Deposit destinations are unavailable.');
+			if(!bankResponse.ok)throw new Error(bankResult.error||'Saved bank beneficiaries are unavailable.');
+			if(!cryptoResponse.ok)throw new Error(cryptoResult.error||'Saved crypto beneficiaries are unavailable.');
 			if(active){
 				setOptions(result as Options);
 				if(result.bank)setBankInstructionsId(result.bank.id);
 				if(result.crypto?.length)setCryptoAddressId(result.crypto[0].id);
+				const banks=Array.isArray(bankResult.beneficiaries)?bankResult.beneficiaries as BankBeneficiary[]:[];
+				const cryptos=Array.isArray(cryptoResult.beneficiaries)?cryptoResult.beneficiaries as CryptoBeneficiary[]:[];
+				setBankBeneficiaries(banks);
+				setCryptoBeneficiaries(cryptos);
+				setBankBeneficiaryId(banks.find(item=>item.preferred)?.id||banks[0]?.id||'');
+				setCryptoBeneficiaryId(cryptos.find(item=>item.preferred)?.id||cryptos[0]?.id||'');
+				if(cryptoHistoryResponse.ok)setCryptoHistory(Array.isArray(cryptoHistoryResult.deposits)?cryptoHistoryResult.deposits as CryptoDepositHistory[]:[]);
+				if(bankHistoryResponse.ok)setBankHistory(Array.isArray(bankHistoryResult.transactions)?bankHistoryResult.transactions as BankDepositHistory[]:[]);
 				setError('');
 			}
 		}).catch(exception=>{if(active)setError(exception instanceof Error?exception.message:'Deposit destinations are unavailable.')})
@@ -59,6 +90,11 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 		if(!depositorName&&session?.user?.name)setDepositorName(session.user.name);
 	},[depositorName,session?.user?.name]);
 
+	useEffect(()=>{
+		const depositType=searchParams.get('depositType');
+		if(depositType==='BANK'||depositType==='CRYPTO')setMethod(depositType);
+	},[searchParams]);
+
 	useEffect(()=>()=>{if(previewRef.current)URL.revokeObjectURL(previewRef.current)},[]);
 
 	function selectEvidence(file:File|null){
@@ -67,6 +103,38 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 		previewRef.current=next;
 		setPreviewUrl(next);
 		setEvidence(file);
+	}
+
+	async function saveBankBeneficiary(){
+		const form=bankBeneficiaryForm;
+		if(!form.fullName.trim()||!form.bankName.trim()||(!form.accountNumber.trim()&&!form.iban.trim())){setError('Enter the source account holder, bank name and account identifier.');return}
+		setBusy(true);setError('');setMessage('');
+		try{
+			const response=await fetch('/api/wallet/withdrawal-beneficiaries',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...form,nickname:form.nickname||`${form.bankName} · ${form.fullName}`})});
+			const result=await response.json();
+			if(!response.ok)throw new Error(result.error||'Unable to save bank beneficiary.');
+			setMessage('Source bank beneficiary saved.');
+			const reload=await fetch('/api/wallet/withdrawal-beneficiaries',{cache:'no-store'});
+			const saved=await reload.json();
+			if(reload.ok){const rows=Array.isArray(saved.beneficiaries)?saved.beneficiaries as BankBeneficiary[]:[];setBankBeneficiaries(rows);setBankBeneficiaryId(result.beneficiary.id)}
+		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to save bank beneficiary.')}
+		finally{setBusy(false)}
+	}
+
+	async function saveCryptoBeneficiary(){
+		const form=cryptoBeneficiaryForm;
+		if(!form.label.trim()||!form.walletAddress.trim()){setError('Enter the wallet label and receiving wallet address.');return}
+		setBusy(true);setError('');setMessage('');
+		try{
+			const response=await fetch('/api/wallet/crypto-beneficiaries',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(form)});
+			const result=await response.json();
+			if(!response.ok)throw new Error(result.error||'Unable to save crypto beneficiary.');
+			setMessage('Source crypto beneficiary saved.');
+			const reload=await fetch('/api/wallet/crypto-beneficiaries',{cache:'no-store'});
+			const saved=await reload.json();
+			if(reload.ok){const rows=Array.isArray(saved.beneficiaries)?saved.beneficiaries as CryptoBeneficiary[]:[];setCryptoBeneficiaries(rows);setCryptoBeneficiaryId(result.beneficiary.id)}
+		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to save crypto beneficiary.')}
+		finally{setBusy(false)}
 	}
 
 	function destinationLabel(){
@@ -84,8 +152,8 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 		if(depositorName.trim().length<2){setError('Enter the depositor’s full name.');return}
 		const amountValue=Number(amount);
 		if(!amount.trim()||!Number.isFinite(amountValue)||amountValue<=0){setError('Enter a deposit amount greater than zero.');return}
-		if(method==='BANK'&&!bank){setError('Bank deposit instructions are not currently configured.');return}
-		if(method==='CRYPTO'&&!selectedCrypto){setError('No valid receiving address is available for deposits.');return}
+		if(method==='BANK'&&(!bank||!bankBeneficiaryId)){setError('Add or select a source bank beneficiary and choose the configured receiving bank.');return}
+		if(method==='CRYPTO'&&(!selectedCrypto||!cryptoBeneficiaryId)){setError('Add or select a source crypto beneficiary and choose the configured receiving address.');return}
 		setError('');setMessage('');setStep(2);
 	}
 
@@ -107,10 +175,12 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 			let endpoint='/api/wallet/deposits';
 			if(method==='BANK'){
 				body.set('instructionsId',bankInstructionsId);
+				body.set('beneficiaryId',bankBeneficiaryId);
 			}else{
 				if(!selectedCrypto)throw new Error('The receiving address is no longer available.');
 				endpoint='/api/wallet/crypto/deposits';
 				body.set('addressId',selectedCrypto.id);
+				body.set('beneficiaryId',cryptoBeneficiaryId);
 				body.set('asset',selectedCrypto.asset);
 				body.set('network',selectedCrypto.network);
 				body.set('depositorName',depositorName.trim());
@@ -149,6 +219,42 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 				<label className="account-label">Deposit method<select className="input mt-1 min-h-11" value={method} onChange={event=>{setMethod(event.target.value as PaymentMethod);setError('');setMessage('')}}><option value="BANK">Bank Deposit</option><option value="CRYPTO">Cryptocurrency Deposit</option></select></label>
 				<label className="account-label">Deposit amount {method==='BANK'?'(USD)':selectedCrypto?`(${selectedCrypto.asset})`:''}<input className="input mt-1 min-h-11" type="number" min="0.01" max="99999999.99" step={method==='BANK'?'0.01':'any'} inputMode="decimal" value={amount} onChange={event=>setAmount(event.target.value)} required/></label>
 			</div>
+			{method==='BANK'?<section className="rounded-xl border border-white/10 p-4">
+				<h3 className="font-semibold">1. Source bank beneficiary</h3>
+				<p className="mt-1 text-sm muted">Save and reuse the bank account or institution that sent the payment. Aurevia does not verify bank ownership or external transfers.</p>
+				{bankBeneficiaries.length?<label className="account-label mt-3">Saved source bank<select className="input mt-1 min-h-11" value={bankBeneficiaryId} onChange={event=>setBankBeneficiaryId(event.target.value)}><option value="">Select a saved beneficiary</option>{bankBeneficiaries.map(item=><option key={item.id} value={item.id}>{item.nickname} · {item.maskedLabel}</option>)}</select></label>:<p className="mt-3 text-sm muted">No source bank beneficiary saved yet.</p>}
+				<details className="mt-3 rounded-lg border border-white/10 p-3">
+					<summary className="cursor-pointer text-sm font-medium">Add a bank beneficiary</summary>
+					<div className="mt-3 grid gap-3 sm:grid-cols-2">
+						<label className="account-label">Account holder name<input className="input mt-1" value={bankBeneficiaryForm.fullName} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,fullName:event.target.value})} maxLength={120}/></label>
+						<label className="account-label">Bank name<input className="input mt-1" value={bankBeneficiaryForm.bankName} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,bankName:event.target.value})} maxLength={120}/></label>
+						<label className="account-label">Account number<input className="input mt-1" value={bankBeneficiaryForm.accountNumber} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,accountNumber:event.target.value})} maxLength={34}/></label>
+						<label className="account-label">IBAN (where applicable)<input className="input mt-1" value={bankBeneficiaryForm.iban} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,iban:event.target.value.toUpperCase()})} maxLength={34}/></label>
+						<label className="account-label">Bank country<input className="input mt-1" value={bankBeneficiaryForm.countryCode} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,countryCode:event.target.value.toUpperCase()})} maxLength={2}/></label>
+						<label className="account-label">Account currency<input className="input mt-1" value={bankBeneficiaryForm.currency} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,currency:event.target.value.toUpperCase()})} maxLength={3}/></label>
+						<label className="account-label">Bank code / routing details<input className="input mt-1" value={bankBeneficiaryForm.routingCode} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,routingCode:event.target.value})} maxLength={32}/></label>
+						<label className="account-label">SWIFT/BIC (if applicable)<input className="input mt-1" value={bankBeneficiaryForm.swiftBic} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,swiftBic:event.target.value.toUpperCase()})} maxLength={11}/></label>
+						<label className="account-label">Branch (optional)<input className="input mt-1" value={bankBeneficiaryForm.branchName} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,branchName:event.target.value})} maxLength={120}/></label>
+						<label className="account-label">Nickname<input className="input mt-1" value={bankBeneficiaryForm.nickname} onChange={event=>setBankBeneficiaryForm({...bankBeneficiaryForm,nickname:event.target.value})} maxLength={80}/></label>
+					</div>
+					<button type="button" className="btn mt-3 min-h-10 bg-gold text-black" disabled={busy} onClick={()=>void saveBankBeneficiary()}>{busy?'Saving…':'Save source bank beneficiary'}</button>
+				</details>
+			</section>:<section className="rounded-xl border border-white/10 p-4">
+				<h3 className="font-semibold">1. Source crypto beneficiary</h3>
+				<p className="mt-1 text-sm muted">Save and reuse the wallet or account that sent the crypto deposit.</p>
+				{cryptoBeneficiaries.length?<label className="account-label mt-3">Saved source wallet<select className="input mt-1 min-h-11" value={cryptoBeneficiaryId} onChange={event=>setCryptoBeneficiaryId(event.target.value)}><option value="">Select a saved beneficiary</option>{cryptoBeneficiaries.map(item=><option key={item.id} value={item.id}>{item.nickname} · {item.currency} · {item.network}</option>)}</select></label>:<p className="mt-3 text-sm muted">No source crypto beneficiary saved yet.</p>}
+				<details className="mt-3 rounded-lg border border-white/10 p-3">
+					<summary className="cursor-pointer text-sm font-medium">Add a crypto beneficiary</summary>
+					<div className="mt-3 grid gap-3 sm:grid-cols-2">
+						<label className="account-label">Beneficiary / wallet label<input className="input mt-1" value={cryptoBeneficiaryForm.label} onChange={event=>setCryptoBeneficiaryForm({...cryptoBeneficiaryForm,label:event.target.value})} maxLength={80}/></label>
+						<label className="account-label">Cryptocurrency<select className="input mt-1" value={cryptoBeneficiaryForm.cryptocurrency} onChange={event=>{const cryptocurrency=event.target.value as CryptoBeneficiaryForm['cryptocurrency'];setCryptoBeneficiaryForm({...cryptoBeneficiaryForm,cryptocurrency,network:cryptocurrency==='BTC'?'Bitcoin':cryptocurrency==='ETH'?'Ethereum':'Ethereum'})}}><option>BTC</option><option>ETH</option><option>USDT</option><option>USDC</option></select></label>
+						<label className="account-label">Network<input className="input mt-1" value={cryptoBeneficiaryForm.network} onChange={event=>setCryptoBeneficiaryForm({...cryptoBeneficiaryForm,network:event.target.value})} maxLength={60}/></label>
+						<label className="account-label">Receiving / source wallet address<input className="input mt-1" value={cryptoBeneficiaryForm.walletAddress} onChange={event=>setCryptoBeneficiaryForm({...cryptoBeneficiaryForm,walletAddress:event.target.value})} maxLength={512}/></label>
+						<label className="account-label">Memo / destination tag (if required)<input className="input mt-1" value={cryptoBeneficiaryForm.memo} onChange={event=>setCryptoBeneficiaryForm({...cryptoBeneficiaryForm,memo:event.target.value})} maxLength={128}/></label>
+					</div>
+					<button type="button" className="btn mt-3 min-h-10 bg-gold text-black" disabled={busy} onClick={()=>void saveCryptoBeneficiary()}>{busy?'Saving…':'Save source crypto beneficiary'}</button>
+				</details>
+			</section>}
 			{method==='BANK'?bank?<div className="rounded-xl border border-white/10 p-4">
 				<h3 className="font-semibold">Receiving bank instructions</h3>
 				<dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
@@ -199,5 +305,15 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 			<p className="mt-2 text-sm">Your request is pending administrator review. No wallet funds have been credited.</p>
 			{submittedReference&&<p className="mt-3 break-all font-mono text-xs">Reference: {submittedReference}</p>}
 		</div>}
+			<div className="mt-5 grid gap-4 lg:grid-cols-2">
+				<section className="rounded-xl border border-white/10 p-4">
+					<h3 className="font-semibold">Crypto deposit history</h3>
+					{cryptoHistory.length?<div className="mt-3 grid gap-2">{cryptoHistory.map(item=><div className="flex items-start justify-between gap-3 border-t border-white/10 pt-3 text-sm" key={item.id}><div><b>{item.asset} · {item.network}</b><div className="muted">{new Date(item.submittedAt).toLocaleString()}</div>{item.adminNote&&<div className="mt-1 muted">Admin: {item.adminNote}</div>}</div><div className="text-right"><b>{item.amount} {item.asset}</b><div className="status-pill mt-1">{item.status.replaceAll('_',' ')}</div>{item.rejectedAt&&<div className="mt-1 text-xs muted">Decision {new Date(item.rejectedAt).toLocaleString()}</div>}</div></div>)}</div>:<p className="mt-3 text-sm muted">No crypto deposit submissions.</p>}
+				</section>
+				<section className="rounded-xl border border-white/10 p-4">
+					<h3 className="font-semibold">Bank deposit history</h3>
+					{bankHistory.length?<div className="mt-3 grid gap-2">{bankHistory.map(item=><div className="flex items-start justify-between gap-3 border-t border-white/10 pt-3 text-sm" key={item.id}><div><b>{item.transactionReference||item.id}</b><div className="muted">{new Date(item.createdAt).toLocaleString()}</div>{item.adminNote&&<div className="mt-1 muted">Admin: {item.adminNote}</div>}</div><div className="text-right"><b>{Number(item.amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} {item.currency}</b><div className="status-pill mt-1">{item.status.replaceAll('_',' ')}</div>{item.reviewedAt&&<div className="mt-1 text-xs muted">Decision {new Date(item.reviewedAt).toLocaleString()}</div>}</div></div>)}</div>:<p className="mt-3 text-sm muted">No bank deposit submissions.</p>}
+				</section>
+			</div>
 	</section>;
 }

@@ -8,6 +8,17 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      full_e2e:
+        description: Run the complete isolated Playwright suite
+        type: boolean
+        required: true
+        default: false
+      e2e_grep:
+        description: Run only matching isolated Playwright tests
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -41,6 +52,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://aurevia_ci:ci-only@127.0.0.1:5432/aurevia_ci?schema=public
       DIRECT_URL: postgresql://aurevia_ci:ci-only@127.0.0.1:5432/aurevia_ci?schema=public
+      FULL_E2E: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.full_e2e == 'true') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-e2e-once]')) }}
+      E2E_GREP: ${{ github.event.inputs.e2e_grep || '' }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -118,6 +131,7 @@ jobs:
         run: npm run browsers:install -- --with-deps
 
       - name: Run critical isolated browser tests
+        if: env.FULL_E2E != 'true' && env.E2E_GREP == ''
         run: >-
           npm run test:e2e:isolated --
           tests/e2e/application.spec.ts
@@ -131,6 +145,7 @@ jobs:
           --retries=0
 
       - name: Verify DEMO execution with isolated fresh-provider quotes
+        if: env.FULL_E2E != 'true' && env.E2E_GREP == ''
         run: >-
           npm run test:e2e:isolated --
           --twelve-data-mock
@@ -138,6 +153,99 @@ jobs:
           --grep
           "(DEMO trading supports cash-backed buy and owned-unit sell execution|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
           --retries=0
+
+      - name: Run complete isolated browser suite
+        if: env.FULL_E2E == 'true' && env.E2E_GREP == ''
+        env:
+          AUREVIA_E2E_JSON_REPORT: artifacts/release/e2e-final-initial/playwright-results.json
+          E2E_OUTPUT_DIR: artifacts/release/e2e-final-initial
+        run: |
+          set -euo pipefail
+          mkdir -p "$E2E_OUTPUT_DIR"
+          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          {
+            echo "start_utc=$started_at"
+            echo "commit=$GITHUB_SHA"
+            echo "runner=GitHub Actions ubuntu-latest"
+            echo "command=npm run test:e2e:isolated -- --twelve-data-mock --retries=0"
+            echo "database=disposable loopback Docker PostgreSQL with _e2e database name"
+          } > "$E2E_OUTPUT_DIR/e2e-run-metadata.txt"
+          set +e
+          npm run test:e2e:isolated -- --twelve-data-mock --retries=0 2>&1 | tee "$E2E_OUTPUT_DIR/e2e-console.log"
+          test_exit_code=${PIPESTATUS[0]}
+          set -e
+          ended_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "end_utc=$ended_at" >> "$E2E_OUTPUT_DIR/e2e-run-metadata.txt"
+          echo "exit_code=$test_exit_code" >> "$E2E_OUTPUT_DIR/e2e-run-metadata.txt"
+          node --input-type=module - "$E2E_OUTPUT_DIR" "$test_exit_code" <<'NODE'
+          import {readFile, writeFile} from 'node:fs/promises';
+          import {join} from 'node:path';
+
+          const [directory, exitCode] = process.argv.slice(2);
+          const report = JSON.parse(await readFile(join(directory, 'playwright-results.json'), 'utf8'));
+          const failures = [];
+          function visit(suite, ancestors = []) {
+            const titles = suite.title ? [...ancestors, suite.title] : ancestors;
+            for (const spec of suite.specs ?? []) {
+              for (const test of spec.tests ?? []) {
+                for (const result of test.results ?? []) {
+                  if (result.status !== 'failed' && result.status !== 'timedOut' && result.status !== 'interrupted') continue;
+                  failures.push({
+                    title: [...titles, spec.title].filter(Boolean).join(' › '),
+                    file: spec.file,
+                    line: spec.line,
+                    status: result.status,
+                    errors: (result.errors ?? []).map(({message, stack}) => ({message, stack})),
+                  });
+                }
+              }
+            }
+            for (const child of suite.suites ?? []) visit(child, titles);
+          }
+          for (const suite of report.suites ?? []) visit(suite);
+          const stats = report.stats ?? {};
+          const summary = [
+            '# Full Isolated E2E Run',
+            '',
+            `- Exit code: ${exitCode}`,
+            `- Expected/passed: ${stats.expected ?? 0}`,
+            `- Failed: ${stats.unexpected ?? failures.length}`,
+            `- Flaky: ${stats.flaky ?? 0}`,
+            `- Skipped: ${stats.skipped ?? 0}`,
+            `- Failure records: ${failures.length}`,
+            '',
+            'The full Playwright suite was invoked once on the disposable isolated E2E database.',
+          ].join('\n');
+          await writeFile(join(directory, 'e2e-summary.md'), `${summary}\n`);
+          await writeFile(join(directory, 'e2e-failures.json'), `${JSON.stringify(failures, null, 2)}\n`);
+          NODE
+          exit "$test_exit_code"
+
+      - name: Run targeted isolated browser tests
+        if: env.FULL_E2E != 'true' && env.E2E_GREP != ''
+        env:
+          AUREVIA_E2E_JSON_REPORT: artifacts/release/e2e-final-repair/playwright-results.json
+          E2E_GREP: ${{ env.E2E_GREP }}
+          E2E_OUTPUT_DIR: artifacts/release/e2e-final-repair
+        run: |
+          set -euo pipefail
+          mkdir -p "$E2E_OUTPUT_DIR"
+          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          {
+            echo "start_utc=$started_at"
+            echo "commit=$GITHUB_SHA"
+            echo "runner=GitHub Actions ubuntu-latest"
+            echo "command=npm run test:e2e:isolated -- --twelve-data-mock --grep <configured test filter> --retries=0"
+            echo "database=disposable loopback Docker PostgreSQL with _e2e database name"
+          } > "$E2E_OUTPUT_DIR/e2e-run-metadata.txt"
+          set +e
+          npm run test:e2e:isolated -- --twelve-data-mock --grep "$E2E_GREP" --retries=0 2>&1 | tee "$E2E_OUTPUT_DIR/e2e-console.log"
+          test_exit_code=${PIPESTATUS[0]}
+          set -e
+          ended_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "end_utc=$ended_at" >> "$E2E_OUTPUT_DIR/e2e-run-metadata.txt"
+          echo "exit_code=$test_exit_code" >> "$E2E_OUTPUT_DIR/e2e-run-metadata.txt"
+          exit "$test_exit_code"
 
       - name: Upload safe diagnostics on failure
         if: failure()
@@ -149,3 +257,27 @@ jobs:
           path: |
             Aurevia-main/Aurevia/aurevia/.next/diagnostics/**
             Aurevia-main/Aurevia/aurevia/test-results/**/test-failed-*.png
+
+      - name: Preserve full isolated E2E evidence
+        if: always() && env.FULL_E2E == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: aurevia-e2e-final-initial-${{ github.run_id }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            Aurevia-main/Aurevia/aurevia/artifacts/release/e2e-final-initial/**
+            Aurevia-main/Aurevia/aurevia/test-results/**
+            Aurevia-main/Aurevia/aurevia/playwright-report/**
+
+      - name: Preserve targeted E2E repair evidence
+        if: always() && env.FULL_E2E != 'true' && env.E2E_GREP != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: aurevia-e2e-final-repair-${{ github.run_id }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            Aurevia-main/Aurevia/aurevia/artifacts/release/e2e-final-repair/**
+            Aurevia-main/Aurevia/aurevia/test-results/**
+            Aurevia-main/Aurevia/aurevia/playwright-report/**

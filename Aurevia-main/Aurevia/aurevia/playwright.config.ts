@@ -77,7 +77,11 @@ export default defineConfig({
 	fullyParallel:false,
 	workers:1, // Integration tests share mutable database fixtures and authentication sessions.
 	retries:process.env.CI?1:0,
-	reporter:[['list'],['html',{outputFolder:'playwright-report',open:'never'}]],
+	reporter:[
+		['list'],
+		['html',{outputFolder:'playwright-report',open:'never'}],
+		...(process.env.AUREVIA_E2E_JSON_REPORT?[['json',{outputFile:process.env.AUREVIA_E2E_JSON_REPORT}]] as const:[]),
+	],
 	timeout:90000,
 	expect:{timeout:10000},
 	globalSetup:'./tests/e2e/global-setup.ts',

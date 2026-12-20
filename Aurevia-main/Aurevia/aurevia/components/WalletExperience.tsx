@@ -6,6 +6,8 @@ import {useSession} from 'next-auth/react';
 import {ArrowDownLeft,ArrowRight,ArrowUpRight,ChevronDown,Eye,EyeOff,RefreshCw,ShieldCheck,WalletCards} from 'lucide-react';
 import Nav from '@/components/Nav';
 import DepositEvidenceUploader from '@/components/DepositEvidenceUploader';
+import WalletDepositWorkflow from '@/components/WalletDepositWorkflow';
+import WalletWithdrawalWorkflow from '@/components/WalletWithdrawalWorkflow';
 import ReceiptGenerator,{type ReceiptData} from '@/components/ReceiptGenerator';
 import AureviaExchangeId from '@/components/AureviaExchangeId';
 import StatusNotice from '@/components/StatusNotice';
@@ -130,6 +132,7 @@ export default function WalletExperience(){
 	const [submittedReceipt,setSubmittedReceipt]=useState<FundingRecord|null>(null);
 	const [currencyUpdateError,setCurrencyUpdateError]=useState('');
 	const [workflow,setWorkflow]=useState<'DEPOSIT'|'WITHDRAWAL'|null>(null);
+	const showWithdrawalWorkflow=Boolean(workflow&&type==='WITHDRAWAL');
 	const hasWalletDataRef=useRef(false);
 	const loadController=useRef<AbortController|null>(null);
 
@@ -243,6 +246,34 @@ export default function WalletExperience(){
 			loadController.current=null;
 		};
 	},[sessionStatus,activeMode,load]);
+	useEffect(()=>{
+		if(sessionStatus!=='authenticated')return;
+		let active=true;
+		let refreshing=false;
+		const refreshWallet=async()=>{
+			if(!active||refreshing||document.visibilityState!=='visible')return;
+			refreshing=true;
+			try{
+				const response=await fetchWithTimeout('/api/wallet',{cache:'no-store'},10_000);
+				const result=await response.json();
+				if(!response.ok)throw new Error(result.error||'Unable to refresh wallet balances.');
+				if(active&&isWalletData(result))setData({...result,adminLedgerReceipts:result.adminLedgerReceipts||[],tradingTransactions:result.tradingTransactions||[]});
+			}catch(error){
+				if(active)console.error('Automatic wallet balance refresh failed.',error instanceof Error?error.name:'UnknownError');
+			}finally{
+				refreshing=false;
+			}
+		};
+		const interval=window.setInterval(()=>void refreshWallet(),30_000);
+		window.addEventListener('focus',refreshWallet);
+		document.addEventListener('visibilitychange',refreshWallet);
+		return()=>{
+			active=false;
+			window.clearInterval(interval);
+			window.removeEventListener('focus',refreshWallet);
+			document.removeEventListener('visibilitychange',refreshWallet);
+		};
+	},[sessionStatus]);
 	useEffect(()=>{
 		const requested=searchParams.get('action')||searchParams.get('type');
 		if(requested==='DEPOSIT'||requested==='WITHDRAWAL'){
@@ -384,7 +415,7 @@ export default function WalletExperience(){
 	return <><Nav/><main className="account-page wallet-premium-page" data-wallet-view={workflow?'workflow':'overview'}>
 		<header className="wallet-page-heading"><div><span className="wallet-eyebrow">{data.accountMode} ACCOUNT · PRIVATE WALLET</span><h1>{workflow?`${type==='DEPOSIT'?'Deposit':'Withdraw'} funds`:'Wallet'}</h1></div><div className="wallet-heading-actions"><span className={`status-pill ${data.accountMode==='DEMO'?'mode-demo':'mode-real'}`}>{data.accountMode==='DEMO'?'DEMO · VIRTUAL':'REAL · LEDGER'}</span><button type="button" className="wallet-refresh" aria-label="Refresh wallet" title="Refresh wallet" onClick={()=>void load(true)} disabled={loading}><RefreshCw size={16}/></button></div></header>
 		{submittedStatusNotice&&<StatusNotice {...submittedStatusNotice}/>}
-		{data.accountMode==='REAL'&&data.transactions.filter(awaitingDepositEvidenceReview).map(transaction=><section className="account-panel card mt-4 p-5" key={transaction.id}>
+		{!workflow&&data.accountMode==='REAL'&&data.transactions.filter(awaitingDepositEvidenceReview).map(transaction=><section className="account-panel card mt-4 p-5" key={transaction.id}>
 			<div className="account-panel-title"><div><h2>{translate('paymentScreenshotEvidence')}</h2><p className="account-panel-subtitle">{translate('depositEvidenceReviewNotice')}</p></div></div>
 			{transaction.hasReceipt
 				?<div className="mt-3 flex flex-wrap items-center gap-3"><p className="text-sm" role="status">{translate('receiptUploaded')} {translate('depositEvidenceReviewNotice')}</p><button type="button" className="text-link" onClick={()=>void openReceipt(transaction.id)}>{translate('viewPrivateReceipt')}</button></div>
@@ -437,11 +468,13 @@ export default function WalletExperience(){
 					return <details key={transaction.id} className="wallet-receipt-item"><summary>{transaction.type} · {money(Number(transaction.amount),transaction.currency)} · {statuses[transaction.status]||transaction.status}</summary><div className="wallet-receipt-content"><ReceiptGenerator receipt={{...common,reference:transaction.settlementReference||transaction.id,status:receiptStatus(transaction.status),type:transaction.type,completedAt:transaction.settledAt,reviewedAt:transaction.reviewedAt,reviewedBy:transaction.reviewedBy}}/></div></details>;
 				})}</div>}
 				{data.tradingTransactions.length>0&&<div className="wallet-receipt-list">{data.tradingTransactions.map(transaction=><details key={transaction.id} className="wallet-receipt-item"><summary>{transaction.description} · {transaction.type==='DEBIT'?'−':'+'}{money(Number(transaction.amount),transaction.currency)}</summary><div className="wallet-receipt-content"><p>Confirmed trade fill recorded in your Aurevia wallet ledger on {new Date(transaction.createdAt).toLocaleString()}.</p><Link className="text-link" href="/orders">View order history</Link></div></details>)}</div>}
-				{data.adminLedgerReceipts.length>0&&<div className="wallet-receipt-list">{data.adminLedgerReceipts.map(transaction=><details key={transaction.id} className="wallet-receipt-item"><summary>Administrator {transaction.type.toLowerCase()} · {money(Number(transaction.amount),transaction.currency)} · {new Date(transaction.createdAt).toLocaleString()}</summary><div className="wallet-receipt-content"><ReceiptGenerator receipt={{id:transaction.id,reference:transaction.reference,status:'COMPLETED',type:transaction.type==='CREDIT'?'CREDIT':'DEBIT',accountMode:data.accountMode,aureviaExchangeId:data.aureviaExchangeId,simulated:false,createdAt:transaction.createdAt,name:session?.user?.name||'',email:session?.user?.email||'',amount:transaction.amount,currency:transaction.currency,method:transaction.description}}/></div></details>)}</div>}
+				{data.adminLedgerReceipts.length>0&&<div className="wallet-receipt-list">{data.adminLedgerReceipts.map(transaction=><details key={transaction.id} className="wallet-receipt-item"><summary>{transaction.reference.startsWith('ADMIN_DIRECT_DEPOSIT:')?'Administrative Deposit':`Administrator ${transaction.type.toLowerCase()}`} · {money(Number(transaction.amount),transaction.currency)} · {new Date(transaction.createdAt).toLocaleString()}</summary><div className="wallet-receipt-content"><ReceiptGenerator receipt={{id:transaction.id,reference:transaction.reference,status:'COMPLETED',type:transaction.type==='CREDIT'?'CREDIT':'DEBIT',accountMode:data.accountMode,aureviaExchangeId:data.aureviaExchangeId,simulated:false,createdAt:transaction.createdAt,name:session?.user?.name||'',email:session?.user?.email||'',amount:transaction.amount,currency:transaction.currency,method:transaction.description}}/></div></details>)}</div>}
 			</details>}
 		</>}
 		{workflow&&<Link className="wallet-back-link" href="/wallet"><ArrowRight size={15}/> Back to wallet overview</Link>}
-		{workflow&&<>
+		{workflow&&type==='DEPOSIT'&&<WalletDepositWorkflow onSubmitted={()=>void load()}/>}
+		{showWithdrawalWorkflow&&<WalletWithdrawalWorkflow onSubmitted={()=>void load()}/>}
+		{showWithdrawalWorkflow&&<div hidden>
 		{realWithdrawalBlocked&&<div className="account-callout account-mode-notice"><span>{profile?.accountRestricted?translate('accountRestrictedNotice'):translate('withdrawalDisabled')}{profile?.restrictionReason?` ${profile.restrictionReason}`:''}</span><Link className="text-link" href="/support">{translate('contactSupportAction')}</Link></div>}
 		{type==='WITHDRAWAL'&&realWithdrawalKycBlocked&&!realWithdrawalBlocked&&<div className="account-callout account-mode-notice"><span>REAL withdrawals require approved KYC.</span><Link className="text-link" href="/kyc">{translate('openVerification')}</Link></div>}
 		{type==='DEPOSIT'&&profile?.depositEnabled===false&&<div className="account-callout account-mode-notice" role="status"><span>Deposits are disabled for your account. Contact an administrator for assistance.</span></div>}
@@ -481,7 +514,7 @@ export default function WalletExperience(){
 			return <details key={transaction.id} className="wallet-receipt-item"><summary>{transaction.accountMode} {transaction.withdrawalDestination?`${transaction.method} · ${transaction.withdrawalDestination.maskedLabel}`:`internal ${transaction.type.toLowerCase()} request`} · {money(Number(transaction.amount),transaction.currency)} · {statuses[transaction.status]||transaction.status}</summary><div className="wallet-receipt-content"><ReceiptGenerator receipt={{...common,reference:transaction.settlementReference||transaction.id,status:receiptStatus(transaction.status),type:transaction.type,completedAt:transaction.settledAt,reviewedAt:transaction.reviewedAt,reviewedBy:transaction.reviewedBy}}/></div></details>;
 		})}</div>
 		</details>}
-		{data.adminLedgerReceipts.length>0&&<section className="account-panel card mt-4 p-5"><div className="account-panel-title"><div><h2>Administrator ledger receipts</h2><p className="account-panel-subtitle">Administrator credits are recorded in this account’s ledger and included in the account balance.</p></div></div><div className="mt-4 grid gap-3">{data.adminLedgerReceipts.map(transaction=><details key={transaction.id} className="border-t border-white/10 pt-3"><summary className="min-h-11 cursor-pointer py-2 text-sm">{transaction.type==='CREDIT'?'Administrator credit':'Administrator debit'} · {money(Number(transaction.amount),transaction.currency)} · {new Date(transaction.createdAt).toLocaleString()}</summary><div className="pt-3"><ReceiptGenerator receipt={{id:transaction.id,reference:transaction.reference,status:'COMPLETED',type:transaction.type==='CREDIT'?'CREDIT':'DEBIT',accountMode:data.accountMode,aureviaExchangeId:data.aureviaExchangeId,simulated:data.accountMode==='REAL',createdAt:transaction.createdAt,name:session?.user?.name||'',email:session?.user?.email||'',amount:transaction.amount,currency:transaction.currency,method:transaction.description}}/></div></details>)}</div></section>}
+		{data.adminLedgerReceipts.length>0&&<section className="account-panel card mt-4 p-5"><div className="account-panel-title"><div><h2>Administrator ledger receipts</h2><p className="account-panel-subtitle">Administrator credits are recorded in this account’s ledger and included in the account balance.</p></div></div><div className="mt-4 grid gap-3">{data.adminLedgerReceipts.map(transaction=><details key={transaction.id} className="border-t border-white/10 pt-3"><summary className="min-h-11 cursor-pointer py-2 text-sm">{transaction.reference.startsWith('ADMIN_DIRECT_DEPOSIT:')?'Administrative Deposit':transaction.type==='CREDIT'?'Administrator credit':'Administrator debit'} · {money(Number(transaction.amount),transaction.currency)} · {new Date(transaction.createdAt).toLocaleString()}</summary><div className="pt-3"><ReceiptGenerator receipt={{id:transaction.id,reference:transaction.reference,status:'COMPLETED',type:transaction.type==='CREDIT'?'CREDIT':'DEBIT',accountMode:data.accountMode,aureviaExchangeId:data.aureviaExchangeId,simulated:data.accountMode==='REAL',createdAt:transaction.createdAt,name:session?.user?.name||'',email:session?.user?.email||'',amount:transaction.amount,currency:transaction.currency,method:transaction.description}}/></div></details>)}</div></section>}
 		<div className="account-content-grid">
 			<section className="account-panel card p-5"><div className="account-panel-title"><div><h2>{translate('fundingRequest')}</h2><p className="account-panel-subtitle">{translate('fundingRequestSubtitle')}</p></div><WalletCards size={18} className="gold" aria-hidden="true"/></div>
 				{data.accountMode==='DEMO'?<div className="account-callout account-mode-notice mt-4" role="status">Deposits and withdrawals are available in REAL Mode only.</div>:<>
@@ -543,6 +576,6 @@ export default function WalletExperience(){
 				{loading&&!hasWalletData?<div className="account-empty" role="status">{translate('loadingWallet')}</div>:!hasWalletData?<div className="account-empty transaction-history-error" role="status">Transaction history is unavailable until wallet data can be loaded.</div>:data.transactions.length||data.tradingTransactions.length?<div className="account-table-wrap"><table className="account-table"><thead><tr><th>{translate('request')}</th><th>{translate('amount')}</th><th>{translate('status')}</th><th>{translate('receipt')}</th></tr></thead><tbody>{data.tradingTransactions.map(transaction=><tr key={transaction.id}><td><Link className="transaction-kind" href="/orders">{transaction.type==='DEBIT'?<ArrowUpRight size={13}/>:<ArrowDownLeft size={13}/>} {transaction.description}<small className="transaction-method">Trade record · {transaction.id}</small></Link></td><td>{transaction.type==='DEBIT'?'−':'+'}{money(Number(transaction.amount),transaction.currency)}</td><td><span className="status-pill">Confirmed fill</span></td><td><Link className="text-link" href="/orders">View order</Link></td></tr>)}{data.transactions.map(transaction=><tr key={transaction.id}><td><Link className="transaction-kind" href={`/wallet/transactions/${encodeURIComponent(transaction.id)}`}>{transaction.type==='DEPOSIT'?<ArrowDownLeft size={13}/>:<ArrowUpRight size={13}/>} {transaction.type}<small className="transaction-method">{formatFundingMethodLabel(transaction.method)}</small><small className="transaction-method">{transaction.id}</small></Link></td><td>{money(Number(transaction.amount),transaction.currency)}{transaction.type==='DEPOSIT'&&transaction.feeAmount!==undefined&&transaction.feeAmount!==null&&<small className="transaction-method">Fee {transaction.feePercent??10}% · {money(Number(transaction.feeAmount),transaction.currency)}</small>}{transaction.type==='DEPOSIT'&&transaction.creditedAmount!==undefined&&transaction.creditedAmount!==null&&<small className="transaction-method">Net credit · {money(Number(transaction.creditedAmount),transaction.creditedCurrency||transaction.currency)}</small>}</td><td><span className="status-pill">{statuses[transaction.status]||transaction.status}</span>{transaction.type==='WITHDRAWAL'&&['PENDING','PENDING_REVIEW','APPROVED'].includes(transaction.status)&&<button type="button" className="text-link" disabled={submitting} onClick={()=>void cancelWithdrawal(transaction)}>Cancel request</button>}</td><td>{transaction.hasReceipt?<button type="button" className="text-link" onClick={()=>void openReceipt(transaction.id)}>{translate('viewPrivateReceipt')}</button>:'Not available'}</td></tr>)}</tbody></table></div>:<div className="account-empty" role="status">No wallet transactions have been recorded yet.</div>}
 			</section>
 		</div>
-		</>}
+		</div>}
 	</main></>;
 }

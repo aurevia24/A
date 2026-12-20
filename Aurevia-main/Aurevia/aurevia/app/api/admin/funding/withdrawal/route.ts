@@ -21,7 +21,7 @@ const schema=z.object({
 	externalPaymentReference:z.string().trim().min(4).max(180).optional(),
 	confirmExternalPayout:z.literal(true).optional(),
 }).superRefine((value,context)=>{
-	if(['REJECT','REQUEST_INFO','FAIL'].includes(value.action)&&!value.note)context.addIssue({code:'custom',path:['note'],message:'An audit note is required.'});
+	if(['REJECT','REQUEST_INFO','FAIL'].includes(value.action)&&(!value.note||value.note.trim().length<3))context.addIssue({code:'custom',path:['note'],message:'A review reason of at least 3 characters is required.'});
 	if(value.action==='COMPLETE'&&value.confirmInternalPosting!==true){
 		context.addIssue({code:'custom',path:['confirmInternalPosting'],message:'Confirm that this internal Aurevia ledger withdrawal should be posted.'});
 	}
@@ -128,7 +128,7 @@ export async function POST(request:Request){
 			const updated=await tx.fundingRequest.findUniqueOrThrow({where:{id:current.id}});
 			await tx.auditLog.create({data:{actorId:admin.id,action:`WITHDRAWAL_${input.action}`,entity:'FUNDING',entityId:current.id,metadata:{
 				idempotencyKey,accountMode:current.accountMode,oldStatus:current.status,newStatus:nextStatus,
-				note:input.note||null,internalPostingConfirmed:input.action==='COMPLETE',
+				note:input.note||null,reviewReason:input.action==='REJECT'||input.action==='FAIL'?input.note||null:null,internalPostingConfirmed:input.action==='COMPLETE',
 				internalLedgerOnly:true,externalPayoutConfirmed:input.action==='COMPLETE',
 				approvalInitiatedById:input.action==='APPROVE'?admin.id:current.approvalInitiatedById,
 				approvedById:input.action==='APPROVE'?admin.id:null,
@@ -157,11 +157,11 @@ export async function POST(request:Request){
 			}
 			const notificationMessage:Record<typeof input.action,string>={
 				APPROVE:`Your withdrawal was approved for internal ledger settlement. The gross amount and disclosed commission will be debited only after an administrator posts the internal ledger entry. No external payout occurs.`,
-				REJECT:'Your withdrawal request was rejected. The reservation has been released and no ledger debit was posted. Review the request record for details.',
+				REJECT:`Your withdrawal request was rejected. The reservation has been released and no ledger debit was posted.${input.note?` Reason: ${input.note}`:''}`,
 				REQUEST_INFO:'An administrator needs more information about your internal wallet withdrawal request. No ledger debit was posted. Review the request record for details.',
 				PROCESS:'Your internal wallet withdrawal request is being processed by an administrator. This status does not mean funds left Aurevia.',
 				COMPLETE:`An administrator confirmed an external payout with reference ${input.externalPaymentReference} and posted the corresponding internal wallet withdrawal of ${(current.creditedAmount??current.amount).toFixed(2)} ${current.currency}.`,
-				FAIL:'Your internal withdrawal request failed or was cancelled. Its reservation was released; no external payment was made. Review the transaction history for details.',
+				FAIL:`Your internal withdrawal request failed or was cancelled. Its reservation was released; no external payment was made.${input.note?` Reason: ${input.note}`:''}`,
 			};
 			await createNotification(tx,{userId:current.userId,type:NotificationType.WITHDRAWAL,title:`Withdrawal ${nextStatus.toLowerCase().replaceAll('_',' ')}`,message:notificationMessage[input.action],dedupeKey:`withdrawal:${current.id}:${idempotencyKey}`,relatedEntity:'FUNDING',relatedId:current.id,actionUrl:`/wallet/transactions/${current.id}`});
 			return {request:updated,replayed:false};

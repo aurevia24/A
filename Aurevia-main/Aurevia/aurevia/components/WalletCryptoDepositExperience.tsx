@@ -4,6 +4,7 @@ import {useCallback,useEffect,useMemo,useState} from 'react';
 import {Copy,WalletCards} from 'lucide-react';
 import Image from 'next/image';
 import {useSession} from 'next-auth/react';
+import {useSearchParams} from 'next/navigation';
 import {openPrivateFile} from '@/lib/private-file-client';
 
 type Address={id:string;asset:string;network:string;address:string;memo:string|null;displayName:string;instructions:string;minimumAmount:string|number;requiredConfirmations:number;uniqueMemoRequired:boolean;qrDataUrl:string};
@@ -13,6 +14,7 @@ const assets=['BTC','ETH','USDT','USDC'] as const;
 
 export default function WalletCryptoDepositExperience(){
 	const {data:session,status}=useSession();
+	const searchParams=useSearchParams();
 	const accountMode=session?.user?.accountMode;
 	const [asset,setAsset]=useState('BTC');
 	const [network,setNetwork]=useState('Bitcoin');
@@ -98,7 +100,7 @@ export default function WalletCryptoDepositExperience(){
 		catch(exception){setError(exception instanceof Error?exception.message:'Evidence is unavailable.')}
 	}
 
-	if(status!=='authenticated'||accountMode!=='REAL')return null;
+	if(status!=='authenticated'||accountMode!=='REAL'||searchParams.get('action')==='DEPOSIT'||searchParams.get('action')==='WITHDRAWAL'||searchParams.get('type')==='DEPOSIT'||searchParams.get('type')==='WITHDRAWAL')return null;
 
 	return <section className="account-panel card p-5 mt-5" data-section="crypto-deposit">
 		<div className="account-panel-title"><div><span className="account-kicker">REAL ACCOUNT · MANUAL REVIEW</span><h2><WalletCards size={17} className="gold"/> Crypto deposit</h2></div></div>

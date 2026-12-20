@@ -45,7 +45,7 @@ export async function GET(){
 		});
 		return NextResponse.json({beneficiaries:beneficiaries.map(({ciphertext,iv,authTag,...beneficiary})=>{
 			const details=decryptWithdrawalBeneficiary({ciphertext,iv,authTag});
-			return {...beneficiary,accountType:details.accountType,preferred:details.preferred===true};
+			return {...beneficiary,accountType:details.accountType,currency:details.currency,preferred:details.preferred===true};
 		})},{headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){
 		const status=authFailureStatus(error);

@@ -8,6 +8,7 @@ const mocks=vi.hoisted(()=>({
 	notifyActiveAdmins:vi.fn(),sendSupportEmail:vi.fn(),rateLimit:vi.fn(),
 	ledgerAccountFindMany:vi.fn(),fundingRequestFindMany:vi.fn(),ledgerTransactionFindMany:vi.fn(),auditLogFindMany:vi.fn(),
 	getRealWalletReservations:vi.fn(),availableWalletAmount:vi.fn(),lockRealWalletCurrencies:vi.fn(),
+	decryptWithdrawalBeneficiary:vi.fn(),
 }));
 
 vi.mock('@/lib/auth',()=>({authFailureStatus:()=>null,requireUser:mocks.requireUser}));
@@ -38,6 +39,7 @@ vi.mock('@/lib/distributed-rate-limit',()=>({
 }));
 vi.mock('@/lib/serializers',()=>({jsonSafe:(value:unknown)=>value}));
 vi.mock('@/lib/platform-bank',()=>({assertBankAccountActive:vi.fn().mockResolvedValue(undefined)}));
+vi.mock('@/lib/withdrawal-beneficiary',()=>({decryptWithdrawalBeneficiary:mocks.decryptWithdrawalBeneficiary}));
 
 import {GET,POST} from '@/app/api/wallet/route';
 
@@ -85,6 +87,7 @@ beforeEach(()=>{
 	mocks.getRealWalletReservations.mockRejectedValue(new Error('reservation schema unavailable'));
 	mocks.availableWalletAmount.mockReturnValue(new Prisma.Decimal('1000'));
 	mocks.lockRealWalletCurrencies.mockResolvedValue([]);
+	mocks.decryptWithdrawalBeneficiary.mockReturnValue({currency:'USD'});
 	tx={
 		$queryRaw:vi.fn().mockResolvedValue([]),
 		user:{
@@ -127,22 +130,20 @@ describe('internal wallet funding requests',()=>{
 		expect(tx.fundingRequest.create).not.toHaveBeenCalled();
 	});
 
-	it('rate-limits REAL deposit requests before starting database work',async()=>{
-		mocks.rateLimit.mockImplementationOnce(()=>{throw new Error('RATE_LIMITED')});
+	it('rejects legacy JSON deposit requests in favor of evidence-first submissions',async()=>{
 		const response=await POST(new Request('https://aurevia.test/api/wallet',{
 			method:'POST',
 			headers:{'content-type':'application/json','Idempotency-Key':'deposit-rate-limited'},
 			body:JSON.stringify({type:FundingType.DEPOSIT,amount:100,currency:'USD'}),
 		}));
 
-		expect(response.status).toBe(429);
-		expect((await response.json()).error).toContain('Too many funding requests');
-		expect(mocks.rateLimit).toHaveBeenCalledWith('real-deposit:user-1',20,60*60_000);
+		expect(response.status).toBe(409);
+		expect((await response.json()).error).toContain('evidence-first');
+		expect(mocks.rateLimit).not.toHaveBeenCalled();
 		expect(mocks.transaction).not.toHaveBeenCalled();
 	});
 
-	it('rejects a reused deposit reference while retaining idempotent request replay',async()=>{
-		tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{id:'deposit-prior'}]);
+	it('rejects legacy JSON deposit references without entering the funding transaction',async()=>{
 		const response=await POST(new Request('https://aurevia.test/api/wallet',{
 			method:'POST',
 			headers:{'content-type':'application/json','Idempotency-Key':'new-deposit-reference-key'},
@@ -150,8 +151,8 @@ describe('internal wallet funding requests',()=>{
 		}));
 
 		expect(response.status).toBe(409);
-		expect((await response.json()).error).toContain('already been submitted');
-		expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+		expect((await response.json()).error).toContain('evidence-first');
+		expect(mocks.transaction).not.toHaveBeenCalled();
 		expect(tx.fundingRequest.create).not.toHaveBeenCalled();
 	});
 
@@ -171,7 +172,17 @@ describe('internal wallet funding requests',()=>{
 				maskedLabel:'Example Bank · ••••7890',ciphertext:'encrypted-details',
 			}},
 		});
+
 		expect(JSON.stringify(body)).not.toMatch(/bank|crypto|bitcoin/i);
+	});
+
+	it('rejects a beneficiary whose currency does not match the USD wallet',async()=>{
+		mocks.decryptWithdrawalBeneficiary.mockReturnValueOnce({currency:'EUR'});
+		const response=await POST(request('currency-mismatch'));
+
+		expect(response.status).toBe(400);
+		expect((await response.json()).error).toContain('does not match');
+		expect(tx.fundingRequest.create).not.toHaveBeenCalled();
 	});
 
 	it('returns an idempotent replay without creating another request',async()=>{

@@ -17,6 +17,7 @@ const schema=z.object({
 	intendedUsdAmount:z.number().finite().positive().max(100000000).optional(),
 	transactionHash:z.string().trim().regex(/^[A-Za-z0-9]{8,256}$/).optional(),
 	submittedMemo:z.string().trim().max(128).optional(),
+	depositorName:z.string().trim().min(2).max(120),
 	note:z.string().trim().max(500).optional(),
 }).strict();
 
@@ -53,7 +54,7 @@ export async function POST(request:Request){
 		if(!(file instanceof File))return NextResponse.json({error:'Upload payment evidence to submit a deposit request.'},{status:400});
 		if(file.size>maxFundingEvidenceBytes)return NextResponse.json({error:'Evidence must be 5 MB or smaller.'},{status:413});
 		const bytes=Buffer.from(await file.arrayBuffer());
-		const evidence=validateFundingEvidence(file,bytes);
+		const evidence=validateFundingEvidence(file,bytes,{imagesOnly:true});
 		const stringValue=(key:string)=>{const value=form.get(key);return typeof value==='string'?value.trim():''};
 		const input=schema.parse({
 			addressId:stringValue('addressId'),
@@ -98,10 +99,13 @@ export async function POST(request:Request){
 				receivingAddress:address.address,memo:address.memo,submittedMemo:input.submittedMemo||null,
 				amount:new Prisma.Decimal(input.amount),intendedUsdAmount:input.intendedUsdAmount!==undefined?new Prisma.Decimal(input.intendedUsdAmount):null,
 				transactionHash:transactionHash||null,confirmations:0,requiredConfirmations:address.requiredConfirmations,
-				status,idempotencyKey,userNote:input.note||null,evidenceKey,
+				status,idempotencyKey,userNote:[
+					`Depositor full name: ${input.depositorName}`,
+					input.note||null,
+				].filter(Boolean).join('\n'),evidenceKey,
 			}});
-			await tx.auditLog.create({data:{actorId:user.id,action:'CRYPTO_DEPOSIT_SUBMITTED',entity:'CRYPTO_DEPOSIT',entityId:deposit.id,metadata:{addressId:address.id,asset:address.asset,network:address.network,receivingAddress:address.address,hasMemo:Boolean(address.memo||input.submittedMemo),transactionHashSubmitted:Boolean(transactionHash),amount:deposit.amount.toString(),status,automaticBlockchainVerification:false}}});
-			await createNotification(tx,{userId:user.id,type:'DEPOSIT',title:'Crypto deposit request submitted',message:'Your Bitcoin deposit request and evidence are awaiting administrator review. No wallet balance has been credited.',dedupeKey:`crypto-deposit:${deposit.id}:submitted`,relatedEntity:'CRYPTO_DEPOSIT',relatedId:deposit.id,actionUrl:'/wallet?action=DEPOSIT'});
+			await tx.auditLog.create({data:{actorId:user.id,action:'CRYPTO_DEPOSIT_SUBMITTED',entity:'CRYPTO_DEPOSIT',entityId:deposit.id,metadata:{addressId:address.id,asset:address.asset,network:address.network,receivingAddress:address.address,hasMemo:Boolean(address.memo||input.submittedMemo),transactionHashSubmitted:Boolean(transactionHash),depositorName:input.depositorName,amount:deposit.amount.toString(),status,automaticBlockchainVerification:false}}});
+			await createNotification(tx,{userId:user.id,type:'DEPOSIT',title:'Crypto deposit request submitted',message:`Your ${address.asset} cryptocurrency deposit request and evidence are awaiting administrator review. No wallet balance has been credited.`,dedupeKey:`crypto-deposit:${deposit.id}:submitted`,relatedEntity:'CRYPTO_DEPOSIT',relatedId:deposit.id,actionUrl:'/wallet?action=DEPOSIT'});
 			await notifyActiveAdmins(tx,{type:'DEPOSIT',title:'Crypto deposit evidence awaits review',message:`A ${address.asset} ${address.network} deposit request requires manual review.`,dedupeKey:`crypto-deposit:${deposit.id}:admin`,relatedEntity:'CRYPTO_DEPOSIT',relatedId:deposit.id,actionUrl:'/admin/crypto-deposits'});
 			return {deposit,replayed:false};
 		},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,maxWait:5_000,timeout:15_000});

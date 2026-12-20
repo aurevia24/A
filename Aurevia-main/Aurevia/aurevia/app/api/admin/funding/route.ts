@@ -14,6 +14,7 @@ import {decryptWithdrawalBeneficiary} from '@/lib/withdrawal-beneficiary';
 
 const schema=z.object({id:z.string().min(1),decision:z.enum(['APPROVED','REJECTED','REQUEST_INFO']),note:z.string().trim().max(500).optional()}).superRefine((value,context)=>{
 	if(value.decision==='REQUEST_INFO'&&(!value.note||value.note.trim().length<3))context.addIssue({code:z.ZodIssueCode.custom,path:['note'],message:'An administrator review note of at least 3 characters is required.'});
+	if(value.decision==='REJECTED'&&(!value.note||value.note.trim().length<3))context.addIssue({code:z.ZodIssueCode.custom,path:['note'],message:'A rejection reason of at least 3 characters is required.'});
 });
 const pendingStatuses:FundingStatus[]=[FundingStatus.PENDING,FundingStatus.PENDING_REVIEW];
 
@@ -97,6 +98,7 @@ export async function PATCH(req:Request){
 			if(input.decision==='APPROVED'){
 				const ledgerCurrency='USD';
 				const account=await ensureUserLedger(tx,current.userId,AccountMode.REAL,ledgerCurrency);
+				await tx.$queryRaw`SELECT "id" FROM "LedgerAccount" WHERE "id" = ${account.id} FOR UPDATE`;
 				previousBalance=await balance(tx,account.id);
 				const system=await ensureSystemAccount(tx,`SYSTEM:INTERNAL_${current.type}:REAL:USD`,`Internal Aurevia ${current.type.toLowerCase()} clearing`,ledgerCurrency,AccountMode.REAL);
 				const feeAccount=await ensureSystemAccount(tx,'SYSTEM:INTERNAL_DEPOSIT_FEE:REAL:USD','Internal Aurevia deposit fee revenue',ledgerCurrency,AccountMode.REAL);
@@ -105,7 +107,7 @@ export async function PATCH(req:Request){
 				resultingBalance=await balance(tx,account.id);
 			}
 			const updated=await tx.fundingRequest.findUniqueOrThrow({where:{id:current.id}});
-			await tx.auditLog.create({data:{actorId:admin.id,action:`FUNDING_${input.decision}`,entity:'FUNDING',entityId:updated.id,metadata:{userId:updated.userId,type:updated.type,accountMode:updated.accountMode,currency:updated.currency,amount:updated.amount.toString(),feeAmount:updated.feeAmount?.toString()??null,feePercent:updated.feePercent?.toString()??null,status:updated.status,creditedAmount:updated.creditedAmount?.toString()??null,creditedCurrency:updated.creditedCurrency,userSubmittedReference:updated.transactionReference,approvalInitiatedById:updated.approvalInitiatedById,approvedById:admin.id,ledgerTransactionReference,settlementReference:updated.settlementReference,internalLedgerOnly:true,externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,previousBalance:previousBalance?.toString()??null,resultingBalance:resultingBalance?.toString()??null}}});
+			await tx.auditLog.create({data:{actorId:admin.id,action:`FUNDING_${input.decision}`,entity:'FUNDING',entityId:updated.id,metadata:{userId:updated.userId,type:updated.type,accountMode:updated.accountMode,currency:updated.currency,amount:updated.amount.toString(),feeAmount:updated.feeAmount?.toString()??null,feePercent:updated.feePercent?.toString()??null,status:updated.status,creditedAmount:updated.creditedAmount?.toString()??null,creditedCurrency:updated.creditedCurrency,userSubmittedReference:updated.transactionReference,approvalInitiatedById:updated.approvalInitiatedById,approvedById:admin.id,ledgerTransactionReference,settlementReference:updated.settlementReference,reviewReason:input.decision==='REJECTED'?input.note:null,internalLedgerOnly:true,externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,previousBalance:previousBalance?.toString()??null,resultingBalance:resultingBalance?.toString()??null}}});
 			const notificationType=updated.type===FundingType.DEPOSIT?NotificationType.DEPOSIT:NotificationType.WITHDRAWAL;
 			const approved=input.decision==='APPROVED';
 			const message=approved

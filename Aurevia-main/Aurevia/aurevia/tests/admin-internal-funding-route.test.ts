@@ -36,7 +36,8 @@ import {PATCH} from '@/app/api/admin/funding/route';
 
 const transactionId='funding-internal-1';
 let currentFunding:Record<string,unknown>;
-let tx:Record<string,Record<string,ReturnType<typeof vi.fn>>>;
+type ModelMock=Record<string,ReturnType<typeof vi.fn>>;
+let tx:{fundingRequest:ModelMock;auditLog:ModelMock;user:ModelMock;$queryRaw:ReturnType<typeof vi.fn>};
 
 function reviewRequest(decision:string,extra:Record<string,unknown>={}){
 	return new Request('https://aurevia.test/api/admin/funding',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id:transactionId,decision,...extra})});
@@ -71,6 +72,7 @@ beforeEach(()=>{
 				currentFunding={...currentFunding,...data,updatedAt:new Date()};return {count:1};
 			}),
 		},
+		$queryRaw:vi.fn(),
 		auditLog:{create:vi.fn().mockResolvedValue({})},
 		user:{findUnique:vi.fn().mockResolvedValue({role:'ADMIN',status:'ACTIVE'})},
 	};
@@ -195,7 +197,7 @@ describe('single-administrator REAL funding route',()=>{
 
 	it('requires withdrawal rejection to use the audited lifecycle route',async()=>{
 		currentFunding=makeRequest({type:FundingType.WITHDRAWAL,amount:new Prisma.Decimal('10.00'),transactionReference:null});
-		const response=await PATCH(reviewRequest('REJECTED'));
+		const response=await PATCH(reviewRequest('REJECTED',{note:'No withdrawal evidence'}));
 		expect(response.status).toBe(409);
 		expect(currentFunding.status).toBe(FundingStatus.PENDING_REVIEW);
 		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();

@@ -4,16 +4,14 @@ import {requireUser} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {getUserActivity} from '@/lib/activity';
 import {balance,DEMO_STARTING_BALANCE} from '@/lib/ledger';
-import {calculateAllocationPercentages,instrumentAssetCategory} from '@/lib/portfolio-metrics';
+import {calculateAllocationPercentages} from '@/lib/portfolio-metrics';
 import {getAccountTier,getTierProfileRequirements} from '@/lib/production-policy';
 import {synchronizeCompletedProfileTier} from '@/lib/tier-progression';
 import {jsonSafe} from '@/lib/serializers';
 import {simulatedInvestmentSettlement} from '@/lib/investment-policy';
+import {getMarketAssetForTradingSymbol} from '@/lib/live-market';
 import {LEGACY_EXTERNAL_PROVIDER} from '@/lib/bitcoin-funding';
 import {getWalletBackedPaperInstrumentIds} from '@/lib/paper-ledger-reconciliation';
-import {getMarketAssetForTradingSymbol,isExternalMarketDataSource} from '@/lib/live-market';
-import {getMarketQuoteWithFallback,getAdditionalMarketProviderKeys} from '@/lib/market-data-service';
-import {getServerConfiguration} from '@/lib/config/env';
 import {dashboardErrorDetails,optionalDashboardData} from '@/lib/dashboard-data';
 
 export const dynamic='force-dynamic';
@@ -25,9 +23,8 @@ const activeInvestmentStatuses=[
 	InvestmentStatus.PAUSED,
 	InvestmentStatus.COMPLETED,
 ];
-const dashboardMarketQuoteBudgetMs=2_000;
-
-// Balances come from owned USD ledger accounts; holdings, orders, opportunities, and activity are scoped to the database-confirmed active mode.
+// Account snapshots are database-only. Live provider quotes are fetched independently
+// by the dashboard market components so a provider timeout never blocks the shell.
 export async function GET(){
 	try{
 		const sessionUser=await requireUser();
@@ -99,40 +96,12 @@ export async function GET(){
 			?positions.filter(position=>position.providerName!==LEGACY_EXTERNAL_PROVIDER||walletBackedPaperInstrumentIds.has(position.instrumentId))
 			:positions;
 		const unreconciledPaperPositionCount=positions.filter(position=>position.providerName===LEGACY_EXTERNAL_PROVIDER&&!walletBackedPaperInstrumentIds.has(position.instrumentId)).length;
-		const marketMarks=new Map<string,Prisma.Decimal>();
-		if(valuationPositions.length){
-			const configuration=getServerConfiguration();
-			const marketProviders=getAdditionalMarketProviderKeys(configuration.marketData);
-			const instruments=[...new Map(valuationPositions.map(position=>[position.instrumentId,position.instrument])).entries()];
-			const quotes=await Promise.all(instruments.map(async([instrumentId,instrument])=>{
-				const asset=getMarketAssetForTradingSymbol(instrument.symbol);
-				if(!asset)return null;
-				try{
-					const quote=await getMarketQuoteWithFallback(asset,marketProviders,{maxWaitMs:dashboardMarketQuoteBudgetMs});
-					if(!isExternalMarketDataSource(quote.source)||quote.isStale)return null;
-					return {instrumentId,price:new Prisma.Decimal(quote.price)};
-				}catch{return null;}
-			}));
-			for(const quote of quotes)if(quote)marketMarks.set(quote.instrumentId,quote.price);
-		}
-		const currentMarksAvailable=valuationPositions.every(position=>marketMarks.has(position.instrumentId));
-		const positionValue=currentMarksAvailable
-			?valuationPositions.reduce((sum,position)=>sum.plus(position.quantity.mul(marketMarks.get(position.instrumentId)??0)),new Prisma.Decimal(0)):null;
-		const unrealizedPnl=currentMarksAvailable?valuationPositions.reduce((sum,position)=>{
-				const currentPrice=marketMarks.get(position.instrumentId)??new Prisma.Decimal(0);
-				const direction=position.side==='BUY'?1:-1;
-				return sum.plus(position.entryPrice.mul(-direction).plus(currentPrice.mul(direction)).mul(position.quantity));
-			},new Prisma.Decimal(0)):null;
+		const positionValue=valuationPositions.length===0?new Prisma.Decimal(0):null;
+		const unrealizedPnl=valuationPositions.length===0?new Prisma.Decimal(0):null;
 		const investmentValue=investments.reduce((sum,investment)=>sum.plus(investment.amount),new Prisma.Decimal(0));
 		const totalValue=positionValue===null?null:activeBalance.plus(positionValue).plus(investmentValue);
 		const allocationValues=new Map<string,Prisma.Decimal>();
 		if(activeBalance.gt(0))allocationValues.set('Cash',activeBalance);
-		for(const position of valuationPositions){
-			const price=marketMarks.get(position.instrumentId);
-			if(!price)continue;
-			const category=instrumentAssetCategory(position.instrument);
-			allocationValues.set(category,(allocationValues.get(category)??new Prisma.Decimal(0)).plus(price.mul(position.quantity)));
-		}
 		for(const investment of investments){
 			const category=investment.opportunity.category;
 			allocationValues.set(category,(allocationValues.get(category)??new Prisma.Decimal(0)).plus(investment.amount));
@@ -170,8 +139,8 @@ export async function GET(){
 				side:position.side,
 				quantity:position.quantity,
 				entryPrice:position.entryPrice,
-				currentPrice:walletBackedPaperInstrumentIds.has(position.instrumentId)||position.providerName!==LEGACY_EXTERNAL_PROVIDER?marketMarks.get(position.instrumentId)??null:null,
-				marketValue:walletBackedPaperInstrumentIds.has(position.instrumentId)||position.providerName!==LEGACY_EXTERNAL_PROVIDER?marketMarks.get(position.instrumentId)?.mul(position.quantity)??null:null,
+				currentPrice:null,
+				marketValue:null,
 				openedAt:position.openedAt,
 				instrument:{symbol:position.instrument.symbol,name:position.instrument.name},
 			})),

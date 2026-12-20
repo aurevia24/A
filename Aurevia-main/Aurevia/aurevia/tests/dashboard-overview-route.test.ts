@@ -96,14 +96,14 @@ describe('user dashboard overview access and mode separation',()=>{
 		expect(result.accountMode).toBe('REAL');
 		expect(result.balances).toEqual({REAL:'40.5'});
 		expect(result.portfolioSummary).toMatchObject({
-			accountMode:'REAL',cashBalance:'40.5',positionValue:'24',investmentValue:'5',totalValue:'69.5',unrealizedPnl:'6',
+			accountMode:'REAL',cashBalance:'40.5',positionValue:null,investmentValue:'5',totalValue:null,unrealizedPnl:null,
 		});
-		expect(mocks.marketQuote).toHaveBeenCalled();
+		expect(mocks.marketQuote).not.toHaveBeenCalled();
 		expect(mocks.accountFindMany).toHaveBeenCalledWith({where:{userId:'user-1',accountMode:AccountMode.REAL,currency:'USD',code:{startsWith:'USER:user-1:REAL:'}},select:{id:true}});
 		expect(mocks.getActivity).toHaveBeenCalledWith('user-1',AccountMode.REAL,'all',8);
 		expect(result.openOrders).toHaveLength(1);
 		expect(result.internalMarketInstruments).toEqual([{assetId:'BTC',instrumentId:'btc-instrument'}]);
-		expect(result.positions[0]).toMatchObject({currentPrice:'12',marketValue:'24'});
+		expect(result.positions[0]).toMatchObject({currentPrice:null,marketValue:null});
 		expect(mocks.positionFindMany).toHaveBeenCalledWith(expect.objectContaining({where:{userId:'user-1',accountMode:AccountMode.REAL,status:'OPEN'}}));
 		expect(mocks.investmentFindMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({userId:'user-1',accountMode:AccountMode.REAL,status:{in:expect.arrayContaining([InvestmentStatus.ACTIVE])}})}));
 		expect(mocks.orderFindMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({userId:'user-1',accountMode:AccountMode.REAL})}));

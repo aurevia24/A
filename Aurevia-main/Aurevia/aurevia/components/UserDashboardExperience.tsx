@@ -51,6 +51,29 @@ type MarketCategory='Favorites'|'Forex'|'Crypto'|'Stocks'|'Indices';
 
 const displayUsd=(value:string|null,format:(value:string|number)=>string=formatUsd)=>value===null?'Unavailable':format(value);
 const dashboardMarketRefreshIntervalMs=30_000;
+const dashboardSnapshotCacheTtlMs=5*60_000;
+
+function dashboardSnapshotKey(userId:string|undefined,accountMode:string|undefined){
+	return userId?`aurevia-dashboard-snapshot:${userId}:${accountMode||'UNKNOWN'}`:'';
+}
+
+function readDashboardSnapshot(userId:string|undefined,accountMode:string|undefined):Overview|null{
+	const key=dashboardSnapshotKey(userId,accountMode);
+	if(typeof window==='undefined'||!key)return null;
+	try{
+		const raw=window.sessionStorage.getItem(key);
+		if(!raw)return null;
+		const cached=JSON.parse(raw) as {savedAt?:number;overview?:Overview};
+		if(!cached.savedAt||!cached.overview||Date.now()-cached.savedAt>dashboardSnapshotCacheTtlMs)return null;
+		return cached.overview;
+	}catch{return null}
+}
+
+function writeDashboardSnapshot(userId:string|undefined,accountMode:string|undefined,overview:Overview){
+	const key=dashboardSnapshotKey(userId,accountMode);
+	if(typeof window==='undefined'||!key)return;
+	try{window.sessionStorage.setItem(key,JSON.stringify({savedAt:Date.now(),overview}))}catch{}
+}
 
 const categoryFilters:MarketCategory[]=['Favorites','Forex','Crypto','Stocks','Indices'];
 const allocationColors=['var(--theme-accent)','var(--theme-positive)','var(--theme-chart-2)','var(--theme-chart-3)','var(--theme-chart-4)','var(--theme-chart-5)'];
@@ -173,6 +196,7 @@ export default function UserDashboardExperience(){
 	const {data:session}=useSession();
 	const {formatUsd:formatDisplayUsd}=useDisplayCurrency();
 	const accountTier=useAccountTier(session?.user?.role==='USER');
+	const sessionUserId=session?.user?.id;
 	const [overview,setOverview]=useState<Overview|null>(null);
 	const [loading,setLoading]=useState(true);
 	const [refreshing,setRefreshing]=useState(false);
@@ -202,7 +226,9 @@ export default function UserDashboardExperience(){
 			const response=await fetchWithTimeout('/api/dashboard/overview',{cache:'no-store',signal:controller.signal},10_000);
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to load your account overview.');
-			setOverview(result as Overview);
+			const nextOverview=result as Overview;
+			setOverview(nextOverview);
+			writeDashboardSnapshot(sessionUserId,nextOverview.accountMode,nextOverview);
 		}catch(exception){
 			if(!controller.signal.aborted)setError(exception instanceof Error?exception.message:'Unable to load your account overview.');
 		}finally{
@@ -212,16 +238,23 @@ export default function UserDashboardExperience(){
 				setRefreshing(false);
 			}
 		}
-	},[]);
+	},[sessionUserId]);
 
 	useEffect(()=>{
-		setOverview(null);
-		void load(true);
+		const cached=readDashboardSnapshot(sessionUserId,accountMode);
+		if(cached){
+			setOverview(cached);
+			setLoading(false);
+			void load(false);
+		}else{
+			setOverview(null);
+			void load(true);
+		}
 		return()=>{
 			overviewController.current?.abort();
 			overviewController.current=null;
 		};
-	},[accountMode,load]);
+	},[accountMode,sessionUserId,load]);
 	useEffect(()=>{
 		const timer=window.setInterval(()=>void load(false),60_000);
 		return()=>window.clearInterval(timer);

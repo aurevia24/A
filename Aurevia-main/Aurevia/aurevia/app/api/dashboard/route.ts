@@ -7,10 +7,8 @@ import {getUserActivity} from '@/lib/activity';
 import {getAccountTier,getTierProfileRequirements} from '@/lib/production-policy';
 import {synchronizeCompletedProfileTier} from '@/lib/tier-progression';
 import {jsonSafe} from '@/lib/serializers';
-import {filterSupportedMarketAssets,getMarketAssetForTradingSymbol,isExternalMarketDataSource} from '@/lib/live-market';
+import {filterSupportedMarketAssets} from '@/lib/live-market';
 import {removeSimulatedLabels} from '@/lib/display-copy';
-import {getMarketQuoteWithFallback,getAdditionalMarketProviderKeys} from '@/lib/market-data-service';
-import {getServerConfiguration} from '@/lib/config/env';
 import {LEGACY_EXTERNAL_PROVIDER} from '@/lib/bitcoin-funding';
 import {getWalletBackedPaperInstrumentIds} from '@/lib/paper-ledger-reconciliation';
 import {optionalDashboardData} from '@/lib/dashboard-data';
@@ -47,31 +45,9 @@ export async function GET(){
     const validInvestments=investments.filter(investment=>!!investment.opportunity);
     const supportedMarketInstruments=filterSupportedMarketAssets(marketInstruments);
     const cash=account?await optionalDashboardData('ledger balance',()=>balance(db,account.id),null,partialData):null;
-    const positionMarks=new Map<string,Prisma.Decimal>();
-    let positionMarksCurrent=true;
-    if(valuationPositions.length){
-      const configuration=getServerConfiguration();
-      const marketProviders=getAdditionalMarketProviderKeys(configuration.marketData);
-      const instruments=[...new Map(valuationPositions.map(position=>[position.instrumentId,position.instrument])).values()];
-      const marks=await Promise.all(instruments.map(async instrument=>{
-        const asset=getMarketAssetForTradingSymbol(instrument.symbol);
-        if(!asset)return null;
-        try{
-          const quote=await getMarketQuoteWithFallback(asset,marketProviders);
-          if(!isExternalMarketDataSource(quote.source)||quote.isStale)return null;
-          return {instrumentId:instrument.id,price:new Prisma.Decimal(quote.price)};
-        }catch{return null;}
-      }));
-      for(const mark of marks)if(mark)positionMarks.set(mark.instrumentId,mark.price);
-      positionMarksCurrent=positionMarks.size===instruments.length;
-    }
-    const positionValue=positionMarksCurrent
-      ?valuationPositions.reduce((sum,p)=>sum.plus(p.quantity.mul(positionMarks.get(p.instrumentId)??0)),new Prisma.Decimal(0)):null;
+    const positionValue=valuationPositions.length===0?new Prisma.Decimal(0):null;
     const invested=validInvestments.filter(i=>[InvestmentStatus.PENDING_APPROVAL,InvestmentStatus.APPROVED,InvestmentStatus.ACTIVE,InvestmentStatus.PAUSED,InvestmentStatus.COMPLETED].some(status=>status===i.status)).reduce((sum,i)=>sum.plus(i.amount),new Prisma.Decimal(0));
-    const unrealized=positionMarksCurrent?valuationPositions.reduce((sum,p)=>{
-        const price=positionMarks.get(p.instrumentId)??new Prisma.Decimal(0);
-        return sum.plus((p.side==='BUY'?price.minus(p.entryPrice):p.entryPrice.minus(price)).mul(p.quantity));
-      },new Prisma.Decimal(0)):null;
+    const unrealized=valuationPositions.length===0?new Prisma.Decimal(0):null;
     const activity=await optionalDashboardData('recent activity',()=>getUserActivity(user.id,mode,'all',8),{items:[],total:0,hasMore:false,cursor:null},partialData);
     const recentActivity=activity.items.map(item=>({id:item.id,category:item.category,action:item.action,timestamp:item.timestamp,asset:item.asset,amount:item.amount,status:item.status,source:item.sourceLabel,pnl:item.pnl,adminInitiated:item.adminInitiated,link:item.link}));
     const displayNotifications=notifications.map(notification=>({...notification,title:removeSimulatedLabels(notification.title),message:removeSimulatedLabels(notification.message)}));

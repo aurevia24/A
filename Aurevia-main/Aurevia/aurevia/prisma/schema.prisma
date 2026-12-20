@@ -156,6 +156,7 @@ enum WalletOperationType {
   REFUND
   REVERSAL
   ADMIN_PAYOUT
+  ADMIN_DIRECT_DEPOSIT
 }
 
 enum WalletOperationStatus {

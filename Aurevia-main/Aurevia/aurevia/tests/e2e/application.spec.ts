@@ -2355,6 +2355,24 @@ test('account-mode changes initialize and isolate wallet, trade, history, and su
 	const realOrderIds=await readModeIds('/api/orders','REAL');
 	const realPositionIds=await readModeIds('/api/positions','REAL');
 	await expectStaleModeRejected('DEMO');
+	const staleOrderKey=randomUUID();
+	const staleOrderInstrument=await db.instrument.findFirstOrThrow({
+		where:{symbol:fixture('INSTRUMENT_A')},
+		select:{id:true,price:true},
+	});
+	const staleOrderStatus=await page.evaluate(async({idempotencyKey,instrumentId,price})=>{
+		const response=await fetch('/api/orders',{
+			method:'POST',
+			headers:{'Content-Type':'application/json','Idempotency-Key':idempotencyKey},
+			body:JSON.stringify({
+				instrumentId,accountMode:'DEMO',side:'BUY',type:'LIMIT',quantity:1,
+				price,expectedPrice:price,observedAt:new Date().toISOString(),
+			}),
+		});
+		return response.status;
+	},{idempotencyKey:staleOrderKey,instrumentId:staleOrderInstrument.id,price:Number(staleOrderInstrument.price)});
+	expect(staleOrderStatus).toBe(409);
+	expect(await db.order.findUnique({where:{idempotencyKey:staleOrderKey}})).toBeNull();
 	await assertLedgerBalancesUnchanged();
 	await page.reload();
 	await expect(realMode).toHaveAttribute('aria-pressed','true');

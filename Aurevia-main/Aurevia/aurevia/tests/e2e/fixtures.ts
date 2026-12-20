@@ -221,8 +221,6 @@ export async function loginAs(page:Page,email:string,password:string,options:{ac
 				await dialog.getByRole('button',{name:'Accept & Continue'}).click();
 				await expect(dialog).toBeHidden();
 			}
-			const loginPath=administrator?'/admin/login':'/login';
-			await page.waitForURL(url=>url.pathname!==loginPath,{timeout:30000});
 			const pathname=new URL(page.url()).pathname;
 			const expectedLanding=reviewer?'/admin/reviews':administrator?'/admin':'/dashboard';
 			const atExpectedLandingPage=reviewer

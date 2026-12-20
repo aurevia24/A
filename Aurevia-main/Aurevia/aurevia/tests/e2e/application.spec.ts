@@ -2271,6 +2271,65 @@ test('account-mode changes initialize and isolate wallet, trade, history, and su
 	await page.goto('/wallet?action=DEPOSIT');
 	await expect(page.locator('.wallet-page-heading .wallet-eyebrow')).toContainText('DEMO ACCOUNT');
 	await expect(page.locator('.wallet-page-heading .status-pill')).toContainText('DEMO');
+	const user=await db.user.findUniqueOrThrow({where:{email:fixture('USER_EMAIL')},select:{id:true}});
+	const demoLedger=await db.ledgerAccount.findUniqueOrThrow({where:{code:`USER:${user.id}:DEMO:USD`},select:{id:true,accountMode:true}});
+	const realLedger=await db.ledgerAccount.findUniqueOrThrow({where:{code:`USER:${user.id}:REAL:USD`},select:{id:true,accountMode:true}});
+	expect(demoLedger.id).not.toBe(realLedger.id);
+	expect(demoLedger.accountMode).toBe(AccountMode.DEMO);
+	expect(realLedger.accountMode).toBe(AccountMode.REAL);
+	const demoBalance=await ledgerBalance(db,demoLedger.id);
+	const realBalance=await ledgerBalance(db,realLedger.id);
+	const readWallet=async(accountMode:'DEMO'|'REAL')=>{
+		const response=await page.request.get(`/api/wallet?accountMode=${accountMode}`);
+		expect(response.status()).toBe(200);
+		const wallet=await response.json();
+		expect(wallet.accountMode).toBe(accountMode);
+		return wallet;
+	};
+	const readModeIds=async(endpoint:'/api/orders'|'/api/positions',accountMode:'DEMO'|'REAL')=>{
+		const response=await page.request.get(`${endpoint}?accountMode=${accountMode}`);
+		expect(response.status()).toBe(200);
+		const rows=await response.json() as {id:string}[];
+		return rows.map(row=>row.id);
+	};
+	const readPortfolio=async(accountMode:'DEMO'|'REAL',expectedBalance:Prisma.Decimal)=>{
+		const response=await page.request.get(`/api/portfolio?accountMode=${accountMode}`);
+		expect(response.status()).toBe(200);
+		const portfolio=await response.json();
+		expect(portfolio.accountMode).toBe(accountMode);
+		expect(Number(portfolio.cashBalance)).toBe(Number(expectedBalance.toFixed(2)));
+		const portfolioPositionIds=[
+			...(portfolio.positions as {id:string}[]).map(position=>position.id),
+			...(portfolio.paperPositions as {id:string}[]).map(position=>position.id),
+		].sort();
+		const ledgerPositionIds=(await db.position.findMany({
+			where:{userId:user.id,accountMode,status:'OPEN'},
+			orderBy:{openedAt:'desc'},
+			select:{id:true},
+		})).map(position=>position.id).sort();
+		expect(portfolioPositionIds).toEqual(ledgerPositionIds);
+	};
+	const expectStaleModeRejected=async(accountMode:'DEMO'|'REAL')=>{
+		for(const endpoint of ['/api/wallet','/api/orders','/api/portfolio','/api/positions']){
+			const response=await page.request.get(`${endpoint}?accountMode=${accountMode}`);
+			expect(response.status(),`${endpoint} must reject stale ${accountMode} account data`).toBe(409);
+		}
+	};
+	const assertLedgerBalancesUnchanged=async()=>{
+		expect((await ledgerBalance(db,demoLedger.id)).toFixed(2)).toBe(demoBalance.toFixed(2));
+		expect((await ledgerBalance(db,realLedger.id)).toFixed(2)).toBe(realBalance.toFixed(2));
+	};
+	const demoWallet=await readWallet('DEMO');
+	const demoHistory={
+		balance:demoWallet.balance,
+		transactions:demoWallet.transactions,
+		adminLedgerReceipts:demoWallet.adminLedgerReceipts,
+		tradingTransactions:demoWallet.tradingTransactions,
+	};
+	expect(Number(demoWallet.balance)).toBe(Number(demoBalance.toFixed(2)));
+	await readPortfolio('DEMO',demoBalance);
+	const demoOrderIds=await readModeIds('/api/orders','DEMO');
+	const demoPositionIds=await readModeIds('/api/positions','DEMO');
 	let releaseModeUpdate!:()=>void;
 	const modeUpdateGate=new Promise<void>(resolve=>{releaseModeUpdate=resolve});
 	await page.route('**/api/account/mode',async route=>{await modeUpdateGate;await route.continue()});
@@ -2284,19 +2343,65 @@ test('account-mode changes initialize and isolate wallet, trade, history, and su
 	await expect(page.locator('.wallet-page-heading .wallet-eyebrow')).toContainText('REAL ACCOUNT');
 	await expect(page.locator('.wallet-page-heading .status-pill')).toContainText('REAL');
 	await expect(page.locator('.wallet-balance-value')).toHaveText('$0.00');
+	const realWallet=await readWallet('REAL');
+	const realHistory={
+		balance:realWallet.balance,
+		transactions:realWallet.transactions,
+		adminLedgerReceipts:realWallet.adminLedgerReceipts,
+		tradingTransactions:realWallet.tradingTransactions,
+	};
+	expect(Number(realWallet.balance)).toBe(Number(realBalance.toFixed(2)));
+	await readPortfolio('REAL',realBalance);
+	const realOrderIds=await readModeIds('/api/orders','REAL');
+	const realPositionIds=await readModeIds('/api/positions','REAL');
+	await expectStaleModeRejected('DEMO');
+	await assertLedgerBalancesUnchanged();
+	await page.reload();
+	await expect(realMode).toHaveAttribute('aria-pressed','true');
+	await expect(page.locator('.wallet-page-heading .status-pill')).toContainText('REAL');
+	const reloadedRealWallet=await readWallet('REAL');
+	expect({
+		balance:reloadedRealWallet.balance,
+		transactions:reloadedRealWallet.transactions,
+		adminLedgerReceipts:reloadedRealWallet.adminLedgerReceipts,
+		tradingTransactions:reloadedRealWallet.tradingTransactions,
+	}).toEqual(realHistory);
+	expect(await readModeIds('/api/orders','REAL')).toEqual(realOrderIds);
+	expect(await readModeIds('/api/positions','REAL')).toEqual(realPositionIds);
 	await page.goto('/wallet/transactions');
 	await expect(page.locator('.account-heading .status-pill')).toContainText('REAL ACCOUNT');
 	await page.getByRole('button',{name:'View history'}).click();
 	await expect(page.getByText('No transactions yet')).toBeVisible();
 	await selectAccountMode(page,'DEMO');
 	await expect(page.locator('.account-heading .status-pill')).toContainText('DEMO ACCOUNT');
+	await expectStaleModeRejected('REAL');
+	const returnedDemoWallet=await readWallet('DEMO');
+	expect({
+		balance:returnedDemoWallet.balance,
+		transactions:returnedDemoWallet.transactions,
+		adminLedgerReceipts:returnedDemoWallet.adminLedgerReceipts,
+		tradingTransactions:returnedDemoWallet.tradingTransactions,
+	}).toEqual(demoHistory);
+	await readPortfolio('DEMO',demoBalance);
+	expect(await readModeIds('/api/orders','DEMO')).toEqual(demoOrderIds);
+	expect(await readModeIds('/api/positions','DEMO')).toEqual(demoPositionIds);
+	await assertLedgerBalancesUnchanged();
 	await page.goto('/dashboard');
 	await expect(page.getByRole('heading',{name:'My portfolio'})).toBeVisible();
+	await expect(page.locator('.user-mode-pill')).toContainText('DEMO MODE');
+	await page.reload();
+	await expect(demoMode).toHaveAttribute('aria-pressed','true');
 	await expect(page.locator('.user-mode-pill')).toContainText('DEMO MODE');
 	await page.goto('/portfolio');
 	await expect(page.locator('.portfolio-heading-actions .status-pill')).toContainText('DEMO ACCOUNT');
 	await selectAccountMode(page,'REAL');
 	await expect(page.locator('.portfolio-heading-actions .status-pill')).toContainText('REAL ACCOUNT');
+	await expectStaleModeRejected('DEMO');
+	expect((await readWallet('REAL')).balance).toBe(realHistory.balance);
+	await readPortfolio('REAL',realBalance);
+	expect(await readModeIds('/api/orders','REAL')).toEqual(realOrderIds);
+	expect(await readModeIds('/api/positions','REAL')).toEqual(realPositionIds);
+	await assertLedgerBalancesUnchanged();
 	await page.goto('/dashboard');
 	await expect(page.getByText('REAL funding is credited only through existing administrator-approved requests. Balances shown are internal Aurevia ledger records.')).toHaveCount(0);
 	for(const viewport of [{width:375,height:812},{width:1440,height:900}]){
@@ -5038,7 +5143,8 @@ test('Deleted Items enforces admin access and supports audited soft delete, bulk
 		await loginAs(userPage,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
 		expect((await userPage.request.get('/api/admin/deleted-items')).status()).toBe(403);
 		await userPage.goto('/admin/deleted-items');
-		await expect(userPage).toHaveURL(/\/dashboard$/);
+		await expect(userPage).toHaveURL(/\/admin\/login(?:\?.*)?$/);
+		await expect(userPage.getByRole('heading',{name:'Administrator sign in'})).toBeVisible();
 	}finally{await userContext.close();}
 	const adminId=await db.user.findUniqueOrThrow({where:{email:fixture('ADMIN_EMAIL')},select:{id:true}}).then(user=>user.id);
 	const suffix=randomUUID();

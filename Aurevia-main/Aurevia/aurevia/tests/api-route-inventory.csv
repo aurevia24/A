@@ -173,6 +173,12 @@ path,methods,direct_handler_test_status,direct_test_files,authentication,authori
 /api/bank,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
 /api/bank/statement,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
 /api/bank/transactions,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
+/api/admin/deposit-instructions,"GET,PUT",,,,,,,,,,PASS,Unauthenticated empty requests only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
+/api/admin/direct-deposits,"GET,POST",,,,,,,,,,PASS,Unauthenticated empty requests only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
+/api/funding/deposit-options,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
+/api/wallet/crypto-beneficiaries,"GET,POST",,,,,,,,,,PASS,Unauthenticated empty requests only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
+/api/wallet/crypto-beneficiaries/[id],"GET,PATCH,DELETE",,,,,,,,,,PASS,Unauthenticated empty requests only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
+/api/wallet/deposits,POST,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
 /api/cron/kyc-evidence-retention,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
 /api/cron/withdrawal-sms-delivery,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.
 /api/currency-location,GET,,,,,,,,,,PASS,Unauthenticated empty request only; see the API route smoke test.,Static route/security behavior not reviewed for this entry.

@@ -125,6 +125,7 @@ export async function loginAs(page:Page,email:string,password:string,options:{ac
 	};
 	const administrator=[process.env.AUREVIA_E2E_ADMIN_EMAIL,process.env.AUREVIA_E2E_REVIEWER_EMAIL]
 		.some(knownEmail=>knownEmail?.toLowerCase()===email.toLowerCase());
+	const reviewer=process.env.AUREVIA_E2E_REVIEWER_EMAIL?.toLowerCase()===email.toLowerCase();
 	page.on('response',captureCredentialResponse);
 	page.on('response',captureCsrfResponse);
 	await page.route(credentialCallback,addIsolatedLoginIp);
@@ -220,11 +221,22 @@ export async function loginAs(page:Page,email:string,password:string,options:{ac
 				await dialog.getByRole('button',{name:'Accept & Continue'}).click();
 				await expect(dialog).toBeHidden();
 			}
+			const loginPath=administrator?'/admin/login':'/login';
+			await page.waitForURL(url=>url.pathname!==loginPath,{timeout:30000});
 			const pathname=new URL(page.url()).pathname;
-			const atExpectedLandingPage=administrator
+			const expectedLanding=reviewer?'/admin/reviews':administrator?'/admin':'/dashboard';
+			const atExpectedLandingPage=reviewer
+				?pathname==='/admin/reviews'
+				:administrator
 				?(pathname==='/admin'||pathname.startsWith('/admin/')&&!pathname.startsWith('/admin/login'))
 				:pathname.startsWith('/dashboard');
-			if(!atExpectedLandingPage)await page.goto(administrator?'/admin':'/dashboard');
+			if(!atExpectedLandingPage)await page.goto(expectedLanding);
+			await expect(page).toHaveURL(url=>reviewer
+				?url.pathname==='/admin/reviews'
+				:administrator
+				?(url.pathname==='/admin'||url.pathname.startsWith('/admin/')&&!url.pathname.startsWith('/admin/login'))
+				:url.pathname.startsWith('/dashboard'));
+			await expect(page.getByRole('navigation',{name:administrator?'Administrator navigation':'Primary account navigation'})).toBeVisible();
 		}
 	}finally{
 		await page.unroute(credentialCallback,addIsolatedLoginIp);

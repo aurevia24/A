@@ -68,35 +68,35 @@ export function decryptWithdrawalBeneficiary(record:{ciphertext:string;iv:string
 		if(error instanceof Error&&error.message==='WITHDRAWAL_DESTINATION_ENCRYPTION_KEY_REQUIRED')throw error;
 		throw new Error('WITHDRAWAL_BENEFICIARY_DECRYPTION_FAILED');
 	}
+}
 
-	export function encryptCryptoDepositBeneficiary(details:CryptoDepositBeneficiaryDetails){
-		const iv=randomBytes(12);
-		const cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);
-		const ciphertext=Buffer.concat([cipher.update(JSON.stringify(details),'utf8'),cipher.final()]);
-		return {ciphertext:ciphertext.toString('base64'),iv:iv.toString('base64'),authTag:cipher.getAuthTag().toString('base64')};
-	}
+export function encryptCryptoDepositBeneficiary(details:CryptoDepositBeneficiaryDetails){
+	const iv=randomBytes(12);
+	const cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);
+	const ciphertext=Buffer.concat([cipher.update(JSON.stringify(details),'utf8'),cipher.final()]);
+	return {ciphertext:ciphertext.toString('base64'),iv:iv.toString('base64'),authTag:cipher.getAuthTag().toString('base64')};
+}
 
-	export function decryptCryptoDepositBeneficiary(record:{ciphertext:string;iv:string;authTag:string}):CryptoDepositBeneficiaryDetails{
-		try{
-			const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(record.iv,'base64'));
-			decipher.setAuthTag(Buffer.from(record.authTag,'base64'));
-			const plaintext=Buffer.concat([decipher.update(Buffer.from(record.ciphertext,'base64')),decipher.final()]).toString('utf8');
-			const value=JSON.parse(plaintext) as Partial<CryptoDepositBeneficiaryDetails>;
-			if(typeof value.label!=='string'||typeof value.cryptocurrency!=='string'||typeof value.network!=='string'||typeof value.walletAddress!=='string'){
-				throw new Error('CRYPTO_BENEFICIARY_INVALID');
-			}
-			return {
-				label:value.label,
-				cryptocurrency:value.cryptocurrency,
-				network:value.network,
-				walletAddress:value.walletAddress,
-				...(typeof value.memo==='string'?{memo:value.memo}:{}),
-				preferred:value.preferred===true,
-			};
-		}catch(error){
-			if(error instanceof Error&&error.message==='WITHDRAWAL_DESTINATION_ENCRYPTION_KEY_REQUIRED')throw error;
-			throw new Error('CRYPTO_BENEFICIARY_DECRYPTION_FAILED');
+export function decryptCryptoDepositBeneficiary(record:{ciphertext:string;iv:string;authTag:string}):CryptoDepositBeneficiaryDetails{
+	try{
+		const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(record.iv,'base64'));
+		decipher.setAuthTag(Buffer.from(record.authTag,'base64'));
+		const plaintext=Buffer.concat([decipher.update(Buffer.from(record.ciphertext,'base64')),decipher.final()]).toString('utf8');
+		const value=JSON.parse(plaintext) as Partial<CryptoDepositBeneficiaryDetails>;
+		if(typeof value.label!=='string'||typeof value.cryptocurrency!=='string'||typeof value.network!=='string'||typeof value.walletAddress!=='string'){
+			throw new Error('CRYPTO_BENEFICIARY_INVALID');
 		}
+		return {
+			label:value.label,
+			cryptocurrency:value.cryptocurrency,
+			network:value.network,
+			walletAddress:value.walletAddress,
+			...(typeof value.memo==='string'?{memo:value.memo}:{}),
+			preferred:value.preferred===true,
+		};
+	}catch(error){
+		if(error instanceof Error&&error.message==='WITHDRAWAL_DESTINATION_ENCRYPTION_KEY_REQUIRED')throw error;
+		throw new Error('CRYPTO_BENEFICIARY_DECRYPTION_FAILED');
 	}
 }
 

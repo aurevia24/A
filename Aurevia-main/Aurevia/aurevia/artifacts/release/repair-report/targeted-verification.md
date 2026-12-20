@@ -8,6 +8,7 @@
 - Browser bundle credential scan: passed, 5 files scanned.
 - Git diff whitespace check: passed.
 - Disposable `_e2e` migration rehearsal: all 90 migrations applied and Prisma Client generated.
+- Final targeted Vitest subset: 5 files, 65 tests passed.
 
 ## Blocked
 

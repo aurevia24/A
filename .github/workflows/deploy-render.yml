@@ -55,6 +55,14 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Restore Next.js build cache
+        uses: actions/cache@v4
+        with:
+          path: Aurevia-main/Aurevia/aurevia/.next/cache
+          key: next-build-${{ runner.os }}-${{ hashFiles('Aurevia-main/Aurevia/aurevia/package-lock.json') }}-${{ hashFiles('Aurevia-main/Aurevia/aurevia/next.config.mjs') }}
+          restore-keys: |
+            next-build-${{ runner.os }}-
+
       - name: Production build
         run: npm run build
 

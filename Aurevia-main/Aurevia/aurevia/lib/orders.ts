@@ -106,7 +106,8 @@ export async function executeOrderTx(tx:Prisma.TransactionClient,orderId:string,
  if(order.providerName===LEGACY_EXTERNAL_PROVIDER)throw new Error('EXTERNAL_PROVIDER_ORDER');
  if(order.accountMode!==AccountMode.DEMO)throw new Error('ORDER_ACCOUNT_UNAVAILABLE');
  const quantity=order.quantity.minus(order.filledQuantity); if(quantity.lte(0))throw new Error('ORDER_FILLED');
- assertExecutionQuote(quote);
+ assertFreshQuote(quote.updatedAt);
+ if(!Number.isFinite(quote.price)||quote.price<=0)throw new Error('MARKET_QUOTE_UNAVAILABLE');
  const settlementCurrency=(order.settlementCurrency||order.instrument.quoteAsset).toUpperCase();
  const baseCurrency=order.instrument.baseAsset.toUpperCase();
  await lockWalletCurrencies(tx,order.userId,order.accountMode,[settlementCurrency,baseCurrency]);

@@ -19,7 +19,7 @@ type QuoteError={asset:NonNullable<ReturnType<typeof getMarketAsset>>;error:stri
 type QuotesResponse={quotes:Array<MarketQuote|QuoteError>;source:string};
 type ReturnMetric={label:string;days:number;value:number|null};
 type MarketAnalysis={summary:string;observations:Array<{symbol:string;observation:string}>};
-type MarketDataExplanation={symbol:string;dataType:'quote'|'history';status:'current_provider'|'stale_provider'|'internal_reference'|'unavailable';explanation:{explanation:string;recommendedAction:'refresh'|'configure_market_provider'|'try_later'|'contact_support'}};
+type MarketDataExplanation={symbol:string;dataType:'quote'|'history';status:'current_provider'|'stale_provider'|'internal_reference'|'unavailable';explanation:{explanation:string;recommendedAction:'refresh'|'configure_market_provider'|'try_later'|'contact_support';caveat?:string}};
 type MarketCategory='Favorites'|'Forex'|'Crypto'|'Stocks'|'Indices';
 
 const TICKER_SYMBOLS=['BTC','AAPL','MSFT','NVDA','AMZN','GOOGL','TSLA'];
@@ -437,6 +437,7 @@ function LiveMarketDashboardContent(){
             {marketDataExplanation&&<div className="live-data-alert" aria-live="polite">
               <strong>{marketDataExplanation.symbol} {marketDataExplanation.dataType==='quote'?'quote':'chart history'} availability</strong>
               <p>{marketDataExplanation.explanation.explanation}</p>
+              {marketDataExplanation.explanation.caveat&&<p className="mt-1 text-xs muted">{marketDataExplanation.explanation.caveat}</p>}
             </div>}
           </section>}
           <LivePriceChart assetId={selectedAsset.id} candles={historyQuery.data?.candles||[]} quote={activeQuote||undefined} timeframe={timeframe} onTimeframeChange={setTimeframe} interval={historyQuery.data?.interval} source={historyQuery.data?.source} historyStale={historyQuery.data?.isStale} loading={historyQuery.isFetching} error={historyQuery.error instanceof Error?historyQuery.error.message:''} onRetry={()=>void historyQuery.refetch()}/>

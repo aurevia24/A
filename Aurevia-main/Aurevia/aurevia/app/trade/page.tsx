@@ -341,8 +341,8 @@ export default function Trade() {
   }, [selected,accountMode]);
   const cur = items.find((i) => i.id === selected);
   const displayedMarketPrice=accountMode==="REAL"?cur?.liveQuote?.price:cur?.price;
-  const chartAssetId=cur?.assetId||getMarketAssetForTradingSymbol(cur?.symbol||'')?.id;
-  const chartExchange=getMarketAssetForTradingSymbol(cur?.symbol||'')?.exchange;
+  const chartAssetId=getMarketAssetForTradingSymbol(selected||cur?.symbol||'')?.id||cur?.assetId;
+  const chartExchange=getMarketAssetForTradingSymbol(selected||cur?.symbol||'')?.exchange;
   const chartQuote=accountMode==="REAL"?cur?.liveQuote:demoChartQuote||cur?.liveQuote||cur?.demoQuote;
   function selectInstrument(instrument:I){
     setSelected(instrument.id);
@@ -763,7 +763,7 @@ export default function Trade() {
                 </div>
                 <div className="trade-live-chart">
                   {chartAssetId?
-                    <LivePriceChart assetId={chartAssetId} candles={liveCandles} quote={chartQuote||undefined} timeframe={chartTimeframe} onTimeframeChange={setChartTimeframe} onBuy={()=>{setSide('BUY');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onSell={()=>{setSide('SELL');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onRetry={()=>setChartRetry(value=>value+1)} source={chartSource||chartQuote?.source} historyStale={chartHistoryStale} loading={chartLoading} error={dismissedChartError?'':chartError} quoteOnly={chartQuoteOnly}/>
+                    <LivePriceChart key="trade-live-chart" assetId={chartAssetId} candles={liveCandles} quote={chartQuote||undefined} timeframe={chartTimeframe} restoreSavedTimeframe onTimeframeChange={setChartTimeframe} onBuy={()=>{setSide('BUY');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onSell={()=>{setSide('SELL');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onRetry={()=>setChartRetry(value=>value+1)} source={chartSource||chartQuote?.source} historyStale={chartHistoryStale} loading={chartLoading} error={dismissedChartError?'':chartError} quoteOnly={chartQuoteOnly}/>
                     :<div className="trade-chart-unavailable" role="status"><span>{chartError||"Provider market data is unavailable for this instrument."}</span></div>}
                   {savedChartHistory?.cachedAt&&<section className="account-callout mt-3" aria-label="Saved market history">
                     <div className="min-w-0 flex-1">

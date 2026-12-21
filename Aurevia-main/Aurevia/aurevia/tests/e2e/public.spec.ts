@@ -1,21 +1,22 @@
 import {test,expect,expectNoHorizontalOverflow,loginAs,waitForStartup} from './fixtures';
 import {concreteRoutePath,fallbackRoutes,publicRoutes,themes} from './theme-route-inventory';
+import {mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
 
 const viewports=[
-	{width:320,height:800},
-	{width:360,height:800},
-	{width:375,height:812},
+	{width:320,height:568},
+	{width:375,height:667},
 	{width:390,height:844},
-	{width:393,height:852},
 	{width:430,height:932},
-	{width:414,height:896},
+	{width:360,height:800},
+	{width:393,height:873},
+	{width:412,height:915},
 	{width:768,height:1024},
-	{width:1024,height:900},
-	{width:1280,height:800},
+	{width:1024,height:768},
 	{width:1366,height:768},
 	{width:1440,height:900},
-	{width:1600,height:900},
 	{width:1920,height:1080},
+	{width:2560,height:1440},
 ];
 
 const appOrigin=process.env.AUREVIA_E2E_APP_URL||'http://127.0.0.1:4310';
@@ -61,6 +62,29 @@ test.describe('public routes and responsive layout',()=>{
 			}
 		});
 	}
+
+	test('representative public screenshots are verified across device families',async({page})=>{
+			const representative=[
+				{width:320,height:568,name:'small-iphone'},
+				{width:390,height:844,name:'standard-iphone'},
+				{width:768,height:1024,name:'tablet-portrait'},
+				{width:1366,height:768,name:'laptop'},
+				{width:1920,height:1080,name:'desktop'},
+			];
+			const output=join(process.cwd(),'test-results','responsive-screenshots');
+			await mkdir(output,{recursive:true});
+			for(const viewport of representative){
+				await page.setViewportSize({width:viewport.width,height:viewport.height});
+				for(const route of ['/','/login','/markets']){
+					await page.goto(route);
+					await waitForStartup(page);
+					await expect(page.locator('html')).toHaveAttribute('data-theme-name','forest-green');
+					await expectNoHorizontalOverflow(page);
+					const routeName=route==='/'?'home':route.slice(1);
+					await page.screenshot({path:join(output,`${viewport.name}-${routeName}.png`),fullPage:true});
+				}
+			}
+		});
 });
 
 test('zoom remains available for regular pages and admin',async({page})=>{
@@ -729,8 +753,8 @@ test('authenticated dashboard logo returns to Home without a URL parsing error',
 
 test('public disclosures explain S2 and internal wallet records',async({page})=>{
 	await page.goto('/policies');
-	await expect(page.getByText(/S2 describes activity modeled and recorded inside Aurevia/)).toBeVisible();
-	await expect(page.getByText(/An S2 order or fill is not an externally executed or settled transaction/)).toBeVisible();
+	await expect(page.getByText(/S2 describes activity modeled and recorded inside Aurevia/).first()).toBeVisible();
+	await expect(page.getByText(/An S2 order or fill is not an externally executed or settled transaction/).first()).toBeVisible();
 	await page.goto('/risk-disclosure');
 	await expect(page.getByText(/REAL-mode orders use Aurevia's internal S2 execution and wallet ledger/)).toBeVisible();
 	await expect(page.getByText(/They do not represent money held in custody or confirmation that an external payment occurred/)).toBeVisible();

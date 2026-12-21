@@ -45,6 +45,15 @@ function assertOrderQuoteMatchesInput(input:PlaceOrderInput,quote:ValidatedExecu
  }
 }
 
+function assertDemoOrderQuoteMatchesInput(input:PlaceOrderInput,quote:ValidatedExecutionQuote){
+ assertFreshQuote(input.observedAt);
+ if(!Number.isFinite(quote.price)||quote.price<=0)throw new Error('MARKET_QUOTE_UNAVAILABLE');
+ if(!new Prisma.Decimal(input.expectedPrice).equals(new Prisma.Decimal(quote.price))||
+  Math.abs(Date.parse(input.observedAt)-Date.parse(quote.updatedAt))>5_000){
+  throw new Error('STALE_MARKET_QUOTE');
+ }
+}
+
 /** Resolve the fresh external market quote used by Aurevia's internal simulated execution. */
 export async function resolveExecutionQuote(symbol:string,side?:OrderSide,isolatedFixturePrice?:number,observedAt?:string):Promise<ValidatedExecutionQuote>{
  if(isIsolatedTwelveDataMockEnvironment()&&Number.isFinite(isolatedFixturePrice)&&Number(isolatedFixturePrice)>0){
@@ -71,6 +80,13 @@ export async function resolveExecutionQuote(symbol:string,side?:OrderSide,isolat
 }
 
 export async function resolveDemoExecutionQuote(symbol:string,side?:OrderSide,isolatedFixturePrice?:number,observedAt?:string):Promise<ValidatedExecutionQuote>{
+ if(Number.isFinite(isolatedFixturePrice)&&Number(isolatedFixturePrice)>0){
+  const price=Number(isolatedFixturePrice);
+  const quote={price,bid:price,ask:price,updatedAt:observedAt&&Number.isFinite(Date.parse(observedAt))?observedAt:new Date().toISOString(),source:'Aurevia Internal'};
+   assertFreshQuote(quote.updatedAt);
+   if(!Number.isFinite(quote.price)||quote.price<=0)throw new Error('MARKET_QUOTE_UNAVAILABLE');
+  return quote;
+ }
  return resolveExecutionQuote(symbol,side,isolatedFixturePrice,observedAt);
 }
 
@@ -311,7 +327,7 @@ export async function placeRealOrder(userId:string,input:PlaceOrderInput,idempot
  const quote=options.validatedQuote??await resolveExecutionQuote(instrumentForQuote.symbol,input.side,Number(instrumentForQuote.price),input.observedAt);
  assertExternalExecutionQuote(quote);
  if(options.requireExpectedPriceMatch){
-  assertOrderQuoteMatchesInput(input,quote);
+  assertDemoOrderQuoteMatchesInput(input,quote);
  }
  const create=()=>db.$transaction(async tx=>{
   const prior=await tx.order.findUnique({where:{idempotencyKey},include:{executions:true,instrument:true}});
@@ -478,7 +494,7 @@ export async function placeOrder(userId:string,accountMode:AccountMode,input:Pla
  const instrumentForQuote=await db.instrument.findUnique({where:{id:input.instrumentId},select:{symbol:true,price:true}});
  if(!instrumentForQuote)throw new Error('INSTRUMENT_UNAVAILABLE');
  const quote=await resolveDemoExecutionQuote(instrumentForQuote.symbol,input.side,Number(instrumentForQuote.price),input.observedAt);
- assertOrderQuoteMatchesInput(input,quote);
+ assertDemoOrderQuoteMatchesInput(input,quote);
  const create=()=>db.$transaction(async tx=>{
    const activeUser=await tx.user.findUnique({where:{id:userId},select:{accountMode:true,status:true,role:true,accountRestricted:true}});
    if(!activeUser||activeUser.status!=='ACTIVE'||activeUser.role!=='USER'||activeUser.accountRestricted)throw new Error('ORDER_ACCOUNT_UNAVAILABLE');

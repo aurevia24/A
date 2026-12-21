@@ -54,7 +54,7 @@ Important entry points:
 
 ## 4. Page and route inventory
 
-Verified route count: 78 `page.tsx` files, excluding API handlers and special files.
+Verified route count: 85 App Router page files, excluding API handlers and special files. The E2E route inventory includes all 85 routes and is checked against the source tree by `tests/theme-route-inventory.test.ts`.
 
 ### Public and authentication
 
@@ -95,9 +95,19 @@ Verified route count: 78 `page.tsx` files, excluding API handlers and special fi
 
 ### Administrator
 
-The `/admin` area contains `/admin/login` plus 34 role-protected control pages, including dashboard, users, sessions, audit logs, KYC, funding, settlements, withdrawals, bank, markets, instruments/providers, positions, investments, community, support, tax, cards, payments, stories, broadcasts, news, notices, waitlist, deleted items, and system settings.
+The `/admin` area contains `/admin/login` plus 37 role-protected control pages, including dashboard, users, sessions, audit logs, KYC, funding, settlements, withdrawals, bank, markets, instruments/providers, positions, investments, community, support, tax, cards, payments, stories, broadcasts, news, notices, waitlist, deleted items, and system settings.
 
 Every major admin page imports `requireAdmin` and redirects failures to `/admin/login` at the page layer; mutations additionally use `requireAdmin` in API routes.
+
+### Responsive implementation tracker
+
+| Area | Route coverage | Shared implementation status |
+|---|---|---|
+| Public and authentication | 21 routes, including `/`, `/login`, `/register`, recovery, legal, and waitlist | Shared shell and mobile safe-area styles applied; all 13 configured viewport sweeps passed and representative screenshots verified |
+| Customer application | 30 routes, including dashboard, trading, wallet, portfolio, settings, support, and tax services | Shared account shell, bottom navigation, tables, forms, charts, and dialogs covered; dashboard, wallet, and trade screenshots verified on 390px |
+| Administrator application | 35 `/admin` routes plus `/admin/login` | Shared admin sidebar/drawer, top bar, content shell, tables, and mobile action sizing applied; CRM dashboard screenshot verified at 1366px |
+
+Route counts use `tests/e2e/theme-route-inventory.ts` and are checked by `tests/theme-route-inventory.test.ts`. The implementation status is intentionally separate from source route coverage: it changes only when the route family has passed representative visual verification.
 
 ## 5. Component inventory
 

@@ -27,7 +27,6 @@ type FundingRecord={id:string;type:'DEPOSIT'|'WITHDRAWAL';method:string;amount:n
 type LedgerReceipt={id:string;reference:string;description:string;type:'CREDIT'|'DEBIT';amount:number|string;currency:string;createdAt:string};
 type TradingTransaction={id:string;description:string;type:'CREDIT'|'DEBIT';amount:number|string;currency:string;createdAt:string};
 type WalletData={accountMode:'DEMO'|'REAL';aureviaExchangeId:string|null;balance:number|string|null;withdrawableBalance?:number|string|null;balances:Array<{currency:string;balance:number|string}>;transactions:FundingRecord[];adminLedgerReceipts:LedgerReceipt[];tradingTransactions:TradingTransaction[]};
-type WalletBalanceSummary={accountMode:'DEMO'|'REAL';balance:number|string;withdrawableBalance:number|string|null;balances:Array<{currency:string;balance:number|string}>};
 type FundingOptionsResponse={accountMode:'DEMO'|'REAL';fundingStatus:'DEMO'|'AVAILABLE';simulationAvailable?:boolean;supportedCurrencies?:readonly string[];realFundingAvailable:boolean;realWithdrawalAvailable:boolean;manualDepositReviewAvailable:boolean;internalLedgerOnly:boolean};
 type KycData={kycStatus:string;documents:number;verificationProfileSubmitted:boolean;depositEnabled:boolean;withdrawalEnabled:boolean;accountRestricted:boolean;restrictionReason:string|null;canWithdraw?:boolean};
 type WalletActivity={id:string;source:string;action:string;timestamp:string;asset:string;amount:string;status:string;link:string};
@@ -73,12 +72,6 @@ function isWalletData(value:unknown):value is WalletData{
 	return (data.accountMode==='DEMO'||data.accountMode==='REAL')&&validAmount(data.balance)&&(data.withdrawableBalance===undefined||validAmount(data.withdrawableBalance))&&Array.isArray(data.balances)&&data.balances.every(item=>!!item&&typeof item.currency==='string'&&validAmount(item.balance))&&Array.isArray(data.transactions)&&data.transactions.every(item=>!!item&&typeof item.id==='string'&&(item.type==='DEPOSIT'||item.type==='WITHDRAWAL')&&typeof item.status==='string'&&validAmount(item.amount))&&(data.adminLedgerReceipts===undefined||Array.isArray(data.adminLedgerReceipts))&&(data.tradingTransactions===undefined||Array.isArray(data.tradingTransactions));
 }
 
-function isWalletBalanceSummary(value:unknown):value is WalletBalanceSummary{
-	if(!value||typeof value!=='object')return false;
-	const data=value as Partial<WalletBalanceSummary>;
-	const validAmount=(amount:unknown)=>typeof amount==='number'?Number.isFinite(amount):typeof amount==='string'&&amount.trim()!==''&&Number.isFinite(Number(amount));
-	return (data.accountMode==='DEMO'||data.accountMode==='REAL')&&validAmount(data.balance)&&(data.withdrawableBalance===null||validAmount(data.withdrawableBalance))&&Array.isArray(data.balances)&&data.balances.length>0&&data.balances.every(item=>!!item&&typeof item.currency==='string'&&validAmount(item.balance));
-}
 
 function isFundingOptionsResponse(value:unknown):value is FundingOptionsResponse{
 	if(!value||typeof value!=='object')return false;
@@ -183,14 +176,6 @@ export default function WalletExperience(){
 			setWalletLoading(true);
 		}
 		setError('');
-		void fetchWithTimeout('/api/wallet?balanceOnly=1',{cache:'no-store',signal:controller.signal},10_000).then(async response=>{
-			const result=await response.json();
-			if(requestId!==latestRequest.current||!response.ok||!isWalletBalanceSummary(result))return;
-			if(!hasWalletDataRef.current){
-				setData(current=>({...current,accountMode:result.accountMode,balance:result.balance,withdrawableBalance:result.withdrawableBalance,balances:[...current.balances.filter(item=>item.currency!==result.balances[0]?.currency),...result.balances]}));
-			}
-			setBalanceLoaded(true);
-		}).catch(()=>undefined);
 		const walletTask=Promise.allSettled([
 			fetchWithTimeout('/api/wallet',{cache:'no-store',signal:controller.signal},10_000).then(async response=>({response,result:await response.json()})),
 		]);
@@ -209,6 +194,8 @@ export default function WalletExperience(){
 			const result=walletRequest.status==='fulfilled'?walletRequest.value.result as {error?:string}:null;
 			hasWalletDataRef.current=false;
 			setHasWalletData(false);
+			setBalanceLoaded(true);
+			setData(current=>({...current,balance:null,withdrawableBalance:null,balances:[],transactions:[],adminLedgerReceipts:[],tradingTransactions:[]}));
 			setError(result?.error||'Wallet data is temporarily unavailable. Please try again.');
 		}
 		setLoading(false);
@@ -264,34 +251,6 @@ export default function WalletExperience(){
 			loadController.current=null;
 		};
 	},[sessionStatus,activeMode,load]);
-	useEffect(()=>{
-		if(sessionStatus!=='authenticated')return;
-		let active=true;
-		let refreshing=false;
-		const refreshWallet=async()=>{
-			if(!active||refreshing||document.visibilityState!=='visible')return;
-			refreshing=true;
-			try{
-				const response=await fetchWithTimeout('/api/wallet',{cache:'no-store'},10_000);
-				const result=await response.json();
-				if(!response.ok)throw new Error(result.error||'Unable to refresh wallet balances.');
-				if(active&&isWalletData(result))setData({...result,adminLedgerReceipts:result.adminLedgerReceipts||[],tradingTransactions:result.tradingTransactions||[]});
-			}catch(error){
-				if(active)console.error('Automatic wallet balance refresh failed.',error instanceof Error?error.name:'UnknownError');
-			}finally{
-				refreshing=false;
-			}
-		};
-		const interval=window.setInterval(()=>void refreshWallet(),30_000);
-		window.addEventListener('focus',refreshWallet);
-		document.addEventListener('visibilitychange',refreshWallet);
-		return()=>{
-			active=false;
-			window.clearInterval(interval);
-			window.removeEventListener('focus',refreshWallet);
-			document.removeEventListener('visibilitychange',refreshWallet);
-		};
-	},[sessionStatus]);
 	useEffect(()=>{
 		const requested=searchParams.get('action')||searchParams.get('type');
 		if(requested==='DEPOSIT'||requested==='WITHDRAWAL'){
@@ -433,6 +392,10 @@ export default function WalletExperience(){
 	return <><Nav/><main className="account-page wallet-premium-page" data-wallet-view={workflow?'workflow':'overview'}>
 		<header className="wallet-page-heading"><div><span className="wallet-eyebrow">{data.accountMode} ACCOUNT · PRIVATE WALLET</span><h1>{workflow?`${type==='DEPOSIT'?'Deposit':'Withdraw'} funds`:'Wallet'}</h1></div><div className="wallet-heading-actions"><span className={`status-pill ${data.accountMode==='DEMO'?'mode-demo':'mode-real'}`}>{data.accountMode==='DEMO'?'DEMO · VIRTUAL':'REAL · LEDGER'}</span><button type="button" className="wallet-refresh" aria-label="Refresh wallet" title="Refresh wallet" onClick={()=>void load(true)} disabled={loading}><RefreshCw size={16}/></button></div></header>
 		{submittedStatusNotice&&<StatusNotice {...submittedStatusNotice}/>}
+		{workflow&&<section className="wallet-workflow-balance account-panel card" aria-label="Wallet balance">
+			<span>Available balance</span>
+			<strong className="wallet-balance-value">{walletLoading&&!balanceLoaded?'Loading…':!balanceLoaded||availableBalance===null?'Unavailable':balanceVisible?displayMoney(availableBalance):`•••••• ${displayCurrency}`}</strong>
+		</section>}
 		{!workflow&&data.accountMode==='REAL'&&data.transactions.filter(awaitingDepositEvidenceReview).map(transaction=><section className="account-panel card mt-4 p-5" key={transaction.id}>
 			<div className="account-panel-title"><div><h2>{translate('paymentScreenshotEvidence')}</h2><p className="account-panel-subtitle">{translate('depositEvidenceReviewNotice')}</p></div></div>
 			{transaction.hasReceipt

@@ -5,7 +5,7 @@ import {getAuthSessionCookieName} from '@/lib/auth-session';
 
 const protectedRoutes=['/dashboard','/markets','/trade','/portfolio','/orders','/investments','/wallet','/bank','/cards','/kyc','/settings','/notifications','/activity','/tier','/broadcasts','/community','/tax-services'];
 const isProtectedRoute=(pathname:string)=>protectedRoutes.some(route=>pathname===route||pathname.startsWith(`${route}/`));
-const secureSessionCookie=process.env.NODE_ENV==='production';
+const secureSessionCookie=(process.env.NEXTAUTH_URL?.startsWith('https://')||process.env.NEXT_PUBLIC_APP_URL?.startsWith('https://'))===true;
 
 export default withAuth(function middleware(request:NextRequestWithAuth){
 	const role=request.nextauth.token?.role;

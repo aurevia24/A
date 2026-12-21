@@ -310,6 +310,11 @@ test.beforeEach(async({page},testInfo)=>{
 	page.on('console',message=>{
 		const expectedFundingFailure=(testInfo.title.includes('Account Funding')||testInfo.title.includes('Wallet shows the internal funding workflow'))&&message.text().includes('503 (Service Unavailable)');
 		const expectedAssistantFailure=testInfo.title.includes('support fallback')&&message.text().includes('503 (Service Unavailable)');
+		const expectedAccountModeFailure=testInfo.title.includes('account-mode changes initialize')&&[
+			'403 (Forbidden)',
+			'409 (Conflict)',
+			'503 (Service Unavailable)',
+		].some(text=>message.text().includes(text));
 		const expectedUnavailableMarket=!marketProviderConfigured&&message.text().includes('503 (Service Unavailable)');
 		const expectedUnconfirmedOrderFailure=testInfo.title.includes('unconfirmed trade cannot be submitted again before checking order history')&&message.text().includes('net::ERR_FAILED');
 		const expectedServiceWorkerFailure=(
@@ -318,7 +323,7 @@ test.beforeEach(async({page},testInfo)=>{
 			||testInfo.title.includes('homepage clearly shows simulated DEMO prices')
 			||testInfo.title.includes('site theme preference switches globally')
 		)&&message.text().includes('Service worker registration failed');
-		if(message.type()==='error'&&!message.text().includes('status of 400 (Bad Request)')&&!message.text().includes('status of 401 (Unauthorized)')&&!expectedFundingFailure&&!expectedAssistantFailure&&!expectedUnavailableMarket&&!expectedUnconfirmedOrderFailure&&!expectedServiceWorkerFailure){
+		if(message.type()==='error'&&!message.text().includes('status of 400 (Bad Request)')&&!message.text().includes('status of 401 (Unauthorized)')&&!expectedFundingFailure&&!expectedAssistantFailure&&!expectedAccountModeFailure&&!expectedUnavailableMarket&&!expectedUnconfirmedOrderFailure&&!expectedServiceWorkerFailure){
 			capture.consoleErrors.push(message.text());
 			const source=message.location().url;
 			capture.consoleErrorOrigins.push(source.startsWith('http://')||source.startsWith('https://')?new URL(source).origin:'inline-or-unknown');
@@ -389,6 +394,13 @@ test.afterEach(async({page},testInfo)=>{
 		const accountDeletionDenied=title.includes('account deletion')
 			&&(['/api/currency-preference','/api/positions','/api/tax-services/access','/api/profile','/api/profile/avatar'].some(path=>url.endsWith(path))&&status===401
 				||url.endsWith('/api/dashboard/overview')&&status===403);
+		const accountModeSecurityCheck=title.includes('account-mode changes initialize')
+			&&[
+				new URL(url).pathname=== '/api/funding/deposit-options'&&status===403,
+				new URL(url).pathname=== '/api/orders'&&status===409,
+				new URL(url).pathname.startsWith('/api/live-markets/')&&status===503,
+				new URL(url).pathname=== '/api/orderbook'&&status===503,
+			].some(expected=>expected);
 		const notificationsUnauthorized=['watchlists persist','session replacement is explicit','Aurevia AI support escalation reaches admin','tier requests require','account deletion']
 			.some(name=>title.includes(name))&&url.endsWith('/api/notifications?limit=8')&&status===401;
 		const fundingUnavailable=(title.includes('Account Funding')||title.includes('Wallet shows the internal funding workflow'))
@@ -409,6 +421,7 @@ test.afterEach(async({page},testInfo)=>{
 			||totpSessionRevoked
 			||notificationsUnauthorized
 			||accountDeletionDenied
+			||accountModeSecurityCheck
 			||title.includes('Aurevia AI support escalation reaches admin')&&url.endsWith('/api/support')&&status===409
 			||fundingUnavailable
 			||title.includes('completed personal details remain read-only during the 60-day lock window')

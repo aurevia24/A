@@ -122,13 +122,14 @@ function UserMetric({label,value,detail,active,icon:Icon}:{label:string;value:st
 	</article>;
 }
 
-function MarketChartPanel({selectedSymbol,quotes}:{selectedSymbol:string;quotes:Map<string,MarketQuote|QuoteError>}){
+function MarketChartPanel({selectedSymbol,quotes,ready=true}:{selectedSymbol:string;quotes:Map<string,MarketQuote|QuoteError>;ready?:boolean}){
 	const [history,setHistory]=useState<HistoryResponse|null>(null);
 	const [loading,setLoading]=useState(false);
 	const [error,setError]=useState('');
 	const [timeframe,setTimeframe]=useState<TimeframeId>('1m');
 	const [historyRetry,setHistoryRetry]=useState(0);
 	useEffect(()=>{
+		if(!ready)return;
 		let active=true;
 		const controller=new AbortController();
 		setLoading(true);setError('');
@@ -153,7 +154,7 @@ function MarketChartPanel({selectedSymbol,quotes}:{selectedSymbol:string;quotes:
 		};
 		void load();
 		return()=>{active=false;controller.abort()};
-	},[selectedSymbol,timeframe,historyRetry]);
+	},[selectedSymbol,timeframe,historyRetry,ready]);
 	const quoteValue=quotes.get(selectedSymbol);
 	const quote=isQuote(quoteValue)?quoteValue:history?.quote;
 	return <section className="user-dashboard-panel user-market-chart-panel" aria-labelledby="user-market-overview">
@@ -214,6 +215,7 @@ export default function UserDashboardExperience(){
 	const accountMode=session?.user?.accountMode;
 	const refreshQuotesRef=useRef<()=>Promise<void>>(async()=>{});
 	const overviewController=useRef<AbortController|null>(null);
+	const [overviewFresh,setOverviewFresh]=useState(false);
 
 	const load=useCallback(async(showLoading=false)=>{
 		if(overviewController.current)return;
@@ -222,12 +224,14 @@ export default function UserDashboardExperience(){
 		if(showLoading)setLoading(true);
 		else setRefreshing(true);
 		setError('');
+		setOverviewFresh(false);
 		try{
 			const response=await fetchWithTimeout('/api/dashboard/overview',{cache:'no-store',signal:controller.signal},10_000);
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to load your account overview.');
 			const nextOverview=result as Overview;
 			setOverview(nextOverview);
+			setOverviewFresh(true);
 			writeDashboardSnapshot(sessionUserId,nextOverview.accountMode,nextOverview);
 		}catch(exception){
 			if(!controller.signal.aborted)setError(exception instanceof Error?exception.message:'Unable to load your account overview.');
@@ -243,9 +247,9 @@ export default function UserDashboardExperience(){
 	useEffect(()=>{
 		const cached=readDashboardSnapshot(sessionUserId,accountMode);
 		if(cached){
-			setOverview(cached);
-			setLoading(false);
-			void load(false);
+			setOverview(null);
+			setLoading(true);
+			void load(true);
 		}else{
 			setOverview(null);
 			void load(true);
@@ -319,7 +323,7 @@ export default function UserDashboardExperience(){
 		try{await Promise.all([load(false),refreshQuotesRef.current()])}
 		finally{setSyncingAll(false)}
 	},[load]);
-	if(!overview)return <><Nav/><DashboardSidebar name={session?.user?.name||session?.user?.email||''} tier={accountTier||''}/><main className={`user-dashboard-page user-dashboard-layout-standard${loading?' user-dashboard-page--loading':''}`} aria-busy={loading}>
+	if(!overview||loading)return <><Nav/><DashboardSidebar name={session?.user?.name||session?.user?.email||''} tier={accountTier||''}/><main className={`user-dashboard-page user-dashboard-layout-standard${loading?' user-dashboard-page--loading':''}`} aria-busy={loading}>
 		<header className="user-dashboard-welcome"><div className="user-dashboard-welcome-copy"><ProfileAvatar className="user-dashboard-welcome-avatar" size={48} alt="Your profile picture"/><div><span className="user-dashboard-eyebrow">AUREVIA EXCHANGE · ACCOUNT OVERVIEW</span><h1>Welcome back, {firstName(session?.user?.name||null)}</h1><p>Account details are loading independently of market prices.</p></div></div><div className="user-dashboard-welcome-actions"><Link href="/wallet" className="dashboard-wallet-link"><WalletCards size={15}/>Wallet</Link></div></header>
 		{error&&<div className="user-dashboard-load-error" role="alert"><p>{error}</p><button type="button" onClick={()=>void load(true)} disabled={loading}>Retry dashboard</button></div>}
 		<section className="user-dashboard-metrics" aria-label="Account overview loading">
@@ -404,7 +408,7 @@ export default function UserDashboardExperience(){
 			<FavoriteMarkets assets={favoriteAssets} quotes={quotes} onRemove={toggleFavorite}/>
 			<div className="user-dashboard-columns">
 				<div className="user-dashboard-primary">
-					<MarketChartPanel selectedSymbol={selectedSymbol} quotes={quotes}/>
+					<MarketChartPanel selectedSymbol={selectedSymbol} quotes={quotes} ready={overviewFresh}/>
 					{overview.accountMode==='REAL'&&overview.activeInvestments.length>0&&<section className="user-dashboard-panel" aria-labelledby="user-live-investments-heading">
 						<header className="user-dashboard-panel-heading"><div><span className="user-dashboard-eyebrow">ACTIVE {customerMode} MODE</span><h2 id="user-live-investments-heading">Live investments</h2><p>Per-second estimates use your recorded investment terms.</p></div><Link className="user-dashboard-panel-link" href="/investments">Investment activity <ArrowRight size={14}/></Link></header>
 						<div className="investment-live-grid">{overview.activeInvestments.map(investment=><InvestmentProgressCard key={investment.id} investment={investment} onMaturity={refreshOverview}/>)}</div>
@@ -456,7 +460,7 @@ function DashboardSidebar({name,tier}:{name:string;tier:string}){
 	return <aside className="dashboard-sidebar" aria-label="Dashboard navigation">
 		<Link href="/" className="dashboard-sidebar-brand" title="Aurevia Exchange home" aria-label="Aurevia Exchange home"><Image src="/aurevia-logo.png" alt="Aurevia" width={36} height={36}/></Link>
 		<span className="dashboard-sidebar-label">WORKSPACE</span>
-		<nav>{items.map(({href,label,icon:Icon})=><Link key={href} href={href} aria-current={href==='/dashboard'?'page':undefined} className={href==='/dashboard'?'is-active':''}><Icon size={17}/><span>{label}</span>{href==='/dashboard'&&<i aria-hidden="true"/>}</Link>)}</nav>
+		<nav aria-label="Primary account navigation">{items.map(({href,label,icon:Icon})=><Link key={href} href={href} aria-current={href==='/dashboard'?'page':undefined} className={href==='/dashboard'?'is-active':''}><Icon size={17}/><span>{label}</span>{href==='/dashboard'&&<i aria-hidden="true"/>}</Link>)}</nav>
 		<div className="dashboard-sidebar-profile"><span>{initial}</span><div><b>{name||'Account'}</b><AccountTierBadge tier={tier}/></div></div>
 	</aside>;
 }

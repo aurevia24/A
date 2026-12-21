@@ -207,7 +207,7 @@ export default function WalletDepositWorkflow({onSubmitted}:{onSubmitted:()=>voi
 	}
 
 	return <section className="account-panel card p-5" data-deposit-wizard>
-		<header className="account-panel-title"><div><span className="account-kicker">REAL ACCOUNT · DEPOSIT</span><h2>Make a deposit</h2><p className="account-panel-subtitle">Deposits are credited only after administrator review and approval.</p></div><ShieldCheck size={18} className="gold" aria-hidden="true"/></header>
+		<header className="account-panel-title"><div><span className="account-kicker">REAL ACCOUNT · DEPOSIT</span><h2>Funding request</h2><p className="account-panel-subtitle">Make a deposit. Deposits are credited only after administrator review and approval.</p></div><ShieldCheck size={18} className="gold" aria-hidden="true"/></header>
 		<ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Deposit steps">
 			{stages.map((label,index)=><li key={label} aria-current={step===index+1?'step':undefined} className={`rounded-lg border px-3 py-2 text-xs ${step===index+1?'border-gold/60 text-gold':'border-white/10 muted'}`}><span className="mr-2">{index+1}</span>{label}</li>)}
 		</ol>

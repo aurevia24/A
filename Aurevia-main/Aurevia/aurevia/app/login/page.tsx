@@ -31,7 +31,7 @@ export default function Login(){
 	const [busy,setBusy]=useState(false);
 	const submissionInProgress=useRef(false);
 	const redirectStarted=useRef(false);
-	const {data:session,status}=useSession();
+	const {data:session,status,update}=useSession();
 
 	useEffect(()=>{
 		const query=new URLSearchParams(window.location.search);
@@ -108,6 +108,11 @@ export default function Login(){
 				}
 				setLoginSuccess(true);
 				setRedirectPending(true);
+				try{
+					await update();
+				}catch(error){
+					console.warn('Unable to refresh the authenticated session after sign-in.',{errorName:error instanceof Error?error.name:'UnknownError'});
+				}
 			}else if(result?.error==='CredentialsSignin'){
 				setError('Sign-in details are incorrect.');
 			}else if(result?.error?.startsWith('AUTHENTICATION_SERVICE_UNAVAILABLE:')){
